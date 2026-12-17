@@ -34,7 +34,6 @@ export type SessionOperations = {
   warmup_data: { input: { key: string }; output: WarmupData };
   events_mark: { input: { ids: number[]; caller: Identity | null }; output: { status: 'ok' } };
   open_snapshot: { input: { orgs: string[] }; output: { projects: Project[]; cards: Card[]; rows: SessionRow[]; orgs: string[] } };
-  parent_check: { input: { from: string; to: string }; output: { status: 'ok' } };
   session_open: { input: Identity & { key: string; device: string; opened?: { action: 'started' | 'resumed'; worktree: string | null } };
     output: { status: 'ok' } };
   worktree_record: { input: { key: string; worktreePath: string; created?: { branch: string; base: string } }; output: { status: 'ok' } };
@@ -162,7 +161,6 @@ export const sessionOperations = {
   },
   open_snapshot: (t, i) => db(t, true, app => app.readSnapshot(() => ({ projects: app.projects.list(), cards: app.tasks.list(),
     rows: app.sessions(undefined).rows(), orgs: i.orgs.filter(slug => known(app, slug)) }))),
-  parent_check: (t, i) => db(t, true, app => { app.events.assertParent(i.from, i.to); return { status: 'ok' }; }),
   session_open: (t, i) => db(t, false, app => app.serialize(() => {
     app.sessions(undefined).activate({ key: i.key, agent: i.agent, nativeId: i.nativeId, device: i.device });
     if (i.opened) appendFact(app, keyScope(i.key), 'session_opened', (i.opened.action === 'resumed' ? 'resumed ' : 'started ') + i.agent
