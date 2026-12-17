@@ -204,8 +204,8 @@ Accepted in the M1 preparation package on 2026-10-02 (§11); the full-profile wo
 
 | Parameter | Accepted value |
 |---|---:|
-| Fast tests working time | ≤ 10 s |
-| Fast profile (`pnpm test`) working time | ≤ 15 s |
+| Fast tests working time | ≤ 10 s (macOS ≤ 16 s) |
+| Fast profile (`pnpm test`) working time | ≤ 15 s (macOS ≤ 22 s) |
 | Full mandatory test-profile working time | ≤ 90 s (macOS ≤ 150 s) |
 | External hard deadline, including stop/cleanup | 95 s (macOS 155 s) |
 | CPU / memory of the entire test scope | 2 CPU / 1 GiB |
@@ -262,6 +262,12 @@ RuntimeMaxSec 93 s on Linux and the macOS supervisor stops at 153 s, each with t
 2 s stop. The build (55 s), `tui:check` and the CI build unit (58 s) and the CPU/memory/task
 limits are unchanged.
 
+Revision 2026-12-17 (MP-200). By the engineer's decision «подними лимит времени значит»,
+measured on the CI macOS runner (macOS 26.7.3, arm64): fast tests 392/392 took 12.1 s, over
+the 10 s budget, with no failure (they took 7.4 s in MP-157); on Linux they take 3.8 s. On macOS
+only, the fast tests step is ≤ 16 s and the fast profile (`pnpm test`) ≤ 22 s: the measurement
+plus about 30 %, as for the macOS profile budget. Linux and every other limit are unchanged.
+
 Addition 2026-11-03 (MP-70). The Rust TUI check is build/typecheck cost under the existing 60 s build limit, not part of the test profile: scripts/tui.sh check runs before the profile in its own fixed unit mypi-tui-check with the same 2 CPU / 1 GiB / 64 task limits, a 58 s deadline, 60 s with stop (as mypi-tests and mypi-ci-build), a working target of a clean check ≤ 55 s, no network and read-only sources. Crates are fetched beforehand by pnpm tui:fetch, an installation step under the 5-minute limit. Measured on 2026-11-04 on the final TUI code: a clean check took 25.8 s (CPU 48.2 s) and 490 MB peak in the dev profile without debug info; with debug info and a release build the same dependencies took ~90 s in the plan's probe, which is why the check builds the dev profile and only pnpm tui:build builds the release binary. The test profile's limits are unchanged.
 
 The complete profile includes fixture setup/teardown, admission, fast and boundary.
@@ -309,8 +315,8 @@ replaced by the supervisor killing the group and every pid it has seen. The supe
 small checker for a gap the OS leaves; its lock only refuses a second run and is not a host
 scheduler. Limits on macOS (engineer's decision «увеличь лимиты»): the profile budget is 150 s
 instead of Linux's 90 s and the supervisor stops at 153 s instead of 93 s (raised from 70 s / 73 s
-in MP-157 after the CI runner measurements above); the fast budgets (10 s / 15 s), 1 GiB and
-64 tasks are the same as on Linux. Reason: git on macOS goes through the xcrun shim. `PATH` in the
+in MP-157 after the CI runner measurements above); the fast budgets are 16 s / 22 s instead of
+10 s / 15 s (MP-200, below); 1 GiB and 64 tasks are the same as on Linux. Reason: git on macOS goes through the xcrun shim. `PATH` in the
 workspace gets `tools/git` linked to `xcrun -f git`, but the tests that hard-code `/usr/bin/git`
 still pay for the shim. Measured on an arm64 Mac (macOS 26.3): profile wall 66–68 s with the xcrun
 cache rule alone, 54 s with the `tools/git` link as well (memory peak 0.6–0.73 GiB, 15 tasks);
