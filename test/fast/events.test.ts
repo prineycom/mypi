@@ -350,6 +350,28 @@ test('turn end and hook events emit only in a parent-started turn of a task chat
     ['MP-12', 'one', 'turn_end'], ['MP-12', 'one', 'waiting']]);
 });
 
+test('a turn opened by a message of a child or another session emits no hook event', async t => {
+  const { dir, filename, rows } = fixture(t);
+  const db = openDatabase(filename);
+  try {
+    db.prepare(`INSERT INTO sessions(key, scope_type, project_id, task_id, agent, native_id, device, created_at) VALUES ('MP-12', 'task',
+      (SELECT id FROM projects WHERE code = 'MP'), (SELECT t.id FROM tasks t JOIN projects p ON p.id = t.project_id WHERE p.code = 'MP' AND t.number = 12),
+      'claude', 'c1', 'host', ?)`).run(at);
+  } finally { db.close(); }
+  const runtime = join(dir, 'run'), pid = 2 ** 22 + 7;
+  const texts = [peerFrame('MP-7', 'MP-12', 'go'), 'Another Claude session sent a message:\n' + peerFrame('MP-7', 'MP-12', 'go'),
+    'Another Claude session sent a message:\n' + childFrame('MP-13', 'MP-12', 'go')];
+  for (const [i, content] of texts.entries()) {
+    const transcript = join(dir, 'peer-' + i + '.jsonl');
+    writeFileSync(transcript, JSON.stringify({ type: 'user', turnOrigin: 'peer', message: { role: 'user', content } }) + '\n');
+    for (const notification of ['permission_prompt', 'elicitation_dialog', 'idle_prompt']) {
+      assert.deepEqual(await emitEvent(localSessionRunner(filename), { name: 'event_emit', kind: 'waiting', message: 'Claude needs your permission',
+        session: { agent: 'claude', nativeId: 'c1', pid, runtime }, transcript, notification }), { event: null, delivered: [] });
+    }
+  }
+  assert.deepEqual(rows(), []);
+});
+
 test('turn end blocks a turn with an unsaved document once and records the event on the passing Stop', async t => {
   const { dir, filename, rows } = fixture(t);
   const db = openDatabase(filename);
