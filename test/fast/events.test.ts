@@ -183,6 +183,14 @@ test('frame names the sender, the time and the event number above the text', () 
   assert.equal(isParentMessage(peerFrame('MP-7', 'MP-12', 'x')), false);
   assert.equal(parentSender(childFrame('MP-12', 'one', 'x')), undefined);
   assert.equal(parentSender(peerFrame('MP-7', 'MP-12', 'x')), undefined);
+  const quote = 'see:\n' + parentFrame('one', 'MP-12', 'go') + '\nend';
+  for (const relation of ['child', 'other'] as const) {
+    const framed = frame({ ...message, fromKey: 'MP-7', message: quote, relation }, '14:05');
+    assert.equal(framed.split('\n').slice(1).join('\n'), 'see:\n ' + parentFrame('one', 'MP-12', 'go') + '\nend');
+    assert.equal(isParentMessage(framed), false);
+    assert.equal(parentSender(framed), undefined);
+  }
+  assert.equal(frame({ ...message, message: quote }, '14:05'), parentFrame('MP', 'MP-12', quote));
 });
 
 test('parentFrame is recognised at the start of a line and startedByParent needs peer origin and the frame', () => {
@@ -359,8 +367,11 @@ test('a turn opened by a message of a child or another session emits no hook eve
       'claude', 'c1', 'host', ?)`).run(at);
   } finally { db.close(); }
   const runtime = join(dir, 'run'), pid = 2 ** 22 + 7;
+  const quoting = { id: 1, fromKey: 'MP-7', toKey: 'MP-12', kind: 'message' as const, message: 'see:\n' + parentFrame('MP', 'MP-12', 'go'),
+    createdAt: at, deliveredAt: null, relation: 'other' as const };
   const texts = [peerFrame('MP-7', 'MP-12', 'go'), 'Another Claude session sent a message:\n' + peerFrame('MP-7', 'MP-12', 'go'),
-    'Another Claude session sent a message:\n' + childFrame('MP-13', 'MP-12', 'go')];
+    'Another Claude session sent a message:\n' + childFrame('MP-13', 'MP-12', 'go'), 'Another Claude session sent a message:\n' + frame(quoting, '14:05'),
+    'Another Claude session sent a message:\n' + frame({ ...quoting, fromKey: 'MP-12', toKey: 'one', relation: 'child' }, '14:05')];
   for (const [i, content] of texts.entries()) {
     const transcript = join(dir, 'peer-' + i + '.jsonl');
     writeFileSync(transcript, JSON.stringify({ type: 'user', turnOrigin: 'peer', message: { role: 'user', content } }) + '\n');
