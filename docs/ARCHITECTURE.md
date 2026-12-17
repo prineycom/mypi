@@ -149,8 +149,8 @@ at/scope/event_type/text and optional home-relative artifacts. Types (13):
 note/task_created/status_changed/title_changed/worktree_created/session_opened/message_sent/clone_prepared
 and the record kinds decision/command/stop/artifact/milestone.
 A fact type other than note is allowed only in the scopes of its fact: task facts in a
-task, `clone_prepared` in a project, `session_opened` and `message_sent` in a task,
-project or organization. A record kind is allowed in every scope and carries `data`
+task, `clone_prepared` in a project, `session_opened` in a task, project or
+organization, `message_sent` there or in the global scope. A record kind is allowed in every scope and carries `data`
 by the schema of its kind (`data_json`); its text is built from `data`, and secrets
 are replaced with `[redacted]` before both are written. Reads by kind filter in SQL
 over the index `(event_type, at, id)`. Events do not launch flow. Existing monthly

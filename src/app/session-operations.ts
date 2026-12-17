@@ -1,6 +1,6 @@
 import { hostname } from 'node:os';
 import { createApp } from './create-app.js';
-import { appendFact, appendRecord, keyScope, recordEntry, sendParentMessage } from './journal-facts.js';
+import { appendFact, appendRecord, keyJournalScope, keyScope, recordEntry, sendSessionMessage } from './journal-facts.js';
 import { trustedCheckoutPaths } from '../infrastructure/filesystem/paths.js';
 import type { EventRow } from '../modules/events/public.js';
 import type { Entry } from '../modules/knowledge/public.js';
@@ -10,7 +10,6 @@ import type { Agent, SessionRow } from '../modules/sessions/public.js';
 import type { Card } from '../modules/tasks/public.js';
 import { InputError } from '../shared/errors.js';
 import type { Page } from '../shared/page.js';
-import type { Scope } from '../shared/scope.js';
 
 export type OperationTarget = { filename: string; root?: string; trustedPaths?: boolean };
 type Identity = { agent: Agent; nativeId: string };
@@ -59,10 +58,6 @@ function db<T>(t: OperationTarget, readonly: boolean, fn: (app: App) => T): T {
 
 function known(app: App, slug: string): boolean {
   try { app.projects.list(slug); return true; } catch (e) { if (e instanceof InputError) return false; throw e; }
-}
-
-function keyJournalScope(key: string): Scope {
-  return key === 'global' ? { type: 'global' } : keyScope(key);
 }
 
 function warmupData(app: App, key: string): WarmupData {
@@ -150,7 +145,7 @@ export const sessionOperations = {
     app.events.deliver(events.map(e => e.id), claimer);
     return { events };
   })),
-  message_create: (t, i) => db(t, false, app => ({ id: sendParentMessage(app, i) })),
+  message_create: (t, i) => db(t, false, app => ({ id: sendSessionMessage(app, i) })),
   warmup_data: (t, i) => db(t, true, app => app.readSnapshot(() => warmupData(app, i.key))),
   events_mark: (t, i) => {
     if (i.ids.length === 0) return { status: 'ok' };

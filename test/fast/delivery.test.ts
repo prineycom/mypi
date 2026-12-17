@@ -444,6 +444,14 @@ test('send from a child or another session delivers live with the frame of its r
   assert.deepEqual(delivered(), [[1, true], [2, true]]);
 });
 
+test('message_create records message_sent in the journal scope of the recipient, the global scope for the main chat', async t => {
+  const { filename, journal } = fixture(t);
+  const runner = localSessionRunner(filename);
+  assert.deepEqual(await runner.run('message_create', { from: 'MP-12', to: 'global', message: 'up' }), { id: 1 });
+  assert.deepEqual(await runner.run('message_create', { from: 'MP', to: 'one', message: 'side' }), { id: 2 });
+  assert.deepEqual(journal(), [['global', null, 'message_sent', 'message 1 from MP-12: up'], ['org', 'one', 'message_sent', 'message 2 from MP: side']]);
+});
+
 const activeOf = (filename: string, run: string, proc: string) => {
   const app = createApp(filename, true);
   try { return app.sessions(run, proc).lookup('MP').row!.nativeId; } finally { app.close(); }
