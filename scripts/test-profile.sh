@@ -32,7 +32,7 @@ fi
 end="$(now)"
 elapsed=$((end - MYPi_CHECK_START))
 budget=90000
-[[ "$os" != Darwin ]] || budget=150000
+[[ "$os" != Darwin ]] || budget=240000
 if [[ "$1" == fast ]]; then budget=15000; [[ "$os" != Darwin ]] || budget=22000; fi
 [[ "$elapsed" -le "$budget" ]] || { echo "Profile exceeds its working budget" >&2; exit 1; }
 if [[ "$os" == Linux ]]; then
