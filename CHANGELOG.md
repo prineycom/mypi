@@ -49,6 +49,7 @@ Upgrading: schema 18 (migrations 016, 017 and 018), run `mypi db init` once afte
 - `mp-home-commit` no longer fails on a home push rejected because another machine pushed first (MP-196): it merges `origin/main` and pushes again, at most 3 merges, and reports `"merged"`; on a conflict it aborts the merge and exits 1 with `{"error":"merge conflict","files":[…]}`, home unchanged.
 - `mp-home-commit` works under the macOS test sandbox (MP-198): it passes the project JSON to `python3` through a pipe instead of a here-string, which `/bin/bash` 3.2 writes to `/tmp`; the three `home-commit` boundary tests pass on macOS again.
 - A message to the main chat records its `message_sent` fact in the global journal scope (MP-200).
+- `mypi serve` exits with 0 on a requested stop (MP-202): after the CLI has received SIGINT or SIGTERM, a server child killed by SIGINT or SIGTERM — the second delivery of Ctrl+C or `systemctl stop` to the whole process group during Node's shutdown — no longer turns the exit code into 130 or 143; other exits are unchanged.
 
 ## [0.12.0] - 2026-11-11
 
