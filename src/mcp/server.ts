@@ -16,7 +16,7 @@ type CallExtra = { signal: AbortSignal; _meta?: { progressToken?: string | numbe
 
 export function createServer(filename: string, root?: string, env: Readonly<Record<string, string | undefined>> = {},
   transports: EventTransports = {}, backend?: Backend) {
-  const server = new McpServer({ name: 'mypi', version: '0.12.0' });
+  const server = new McpServer({ name: 'mypi', version: '0.13.0' });
   const calls = serialCalls();
   const shutdown = new AbortController();
   async function invoke(name: string, args: unknown, extra: CallExtra) {
