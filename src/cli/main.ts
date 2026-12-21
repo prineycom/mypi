@@ -23,10 +23,12 @@ try {
     const args = (['listen', 'port'] as const).flatMap(name =>
       typeof command.options[name] === 'string' ? ['--' + name, command.options[name]] : []);
     const child = spawn(process.execPath, [fileURLToPath(new URL('../http/main.js', import.meta.url)), ...args], { stdio: 'inherit' });
-    for (const sig of ['SIGINT', 'SIGTERM'] as const) process.on(sig, () => child.kill(sig));
+    let stopRequested = false;
+    for (const sig of ['SIGINT', 'SIGTERM'] as const) process.on(sig, () => { stopRequested = true; child.kill(sig); });
     process.exitCode = await new Promise<number>((resolve, reject) => {
       child.once('error', reject);
-      child.once('exit', (code, signal) => resolve(code ?? 128 + constants.signals[signal!]));
+      child.once('exit', (code, signal) => resolve(stopRequested && (signal === 'SIGINT' || signal === 'SIGTERM')
+        ? 0 : code ?? 128 + constants.signals[signal!]));
     });
   } else if (command.type === 'workspace' && command.name === 'session subscribe') {
     const pid = Number(command.options['pid']);

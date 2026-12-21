@@ -18,9 +18,16 @@ mypi serve [--listen <IP>] [--port <n>]
   the port is released.
 - `mypi serve` validates its arguments and runs the server as a child process,
   `node dist/src/http/main.js`, so other CLI commands never load the HTTP server or
-  the MCP SDK. SIGINT and SIGTERM are forwarded to it, and
-  a second delivery (Ctrl+C reaches the whole process group) is harmless. The CLI exits
-  with the child's exit code; a child killed by a signal gives 128 + the signal number.
+  the MCP SDK. SIGINT and SIGTERM are forwarded to it. The CLI exits with the child's
+  exit code, and a child killed by a signal gives 128 + the signal number, except after
+  a requested stop: once the CLI itself has received SIGINT or SIGTERM, a child killed
+  by SIGINT or SIGTERM gives 0. This covers Ctrl+C and `systemctl stop`, which signal
+  the whole process group, so the child may get the signal twice and die by the second
+  one while Node shuts down.
+- Known limits: a second Ctrl+C that reaches the CLI itself while it is exiting can
+  still end it by that signal (130); a stop signal that arrives while the server is
+  failing to start may report 0 instead of 1; a CLI killed by SIGKILL leaves the child
+  running.
 - It refuses to start without any API token, without an initialized database, or
   with a database schema other than the one the engine expects (17).
 
