@@ -44,19 +44,27 @@ test('real mypi serve on loopback: bearer auth, read paging with a cursor, write
   const reader = token('reader', 'read'), writer = token('writer', 'write'), viewer = token('viewer', 'read');
   const laptopToken = token('laptop', 'device'), phoneToken = token('phone', 'device');
 
-  const child = spawn(process.execPath, [entry, 'serve', '--port', '0'], { env, cwd: dir, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
-  t.after(() => { if (child.exitCode === null && child.signalCode === null) process.kill(-child.pid!, 'SIGKILL'); });
-  let stdout = '', stderr = '';
-  child.stderr.setEncoding('utf8').on('data', (chunk: string) => { stderr += chunk; });
-  const exited = new Promise<number | null>(resolve => child.once('exit', code => resolve(code)));
-  const url = await new Promise<string>((resolve, reject) => {
-    child.stdout.setEncoding('utf8').on('data', (chunk: string) => {
-      stdout += chunk;
-      const line = stdout.split('\n')[0];
-      if (stdout.includes('\n')) resolve((JSON.parse(line!) as { url: string }).url);
+  const startServe = async () => {
+    const child = spawn(process.execPath, [entry, 'serve', '--port', '0'], { env, cwd: dir, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
+    t.after(() => { if (child.exitCode === null && child.signalCode === null) process.kill(-child.pid!, 'SIGKILL'); });
+    let stdout = '', stderr = '';
+    child.stderr.setEncoding('utf8').on('data', (chunk: string) => { stderr += chunk; });
+    const exited = new Promise<number | null>(resolve => child.once('exit', code => resolve(code)));
+    const url = await new Promise<string>((resolve, reject) => {
+      child.stdout.setEncoding('utf8').on('data', (chunk: string) => {
+        stdout += chunk;
+        const line = stdout.split('\n')[0];
+        if (stdout.includes('\n')) resolve((JSON.parse(line!) as { url: string }).url);
+      });
+      child.once('exit', code => reject(new Error('serve exited ' + code + ': ' + stderr)));
     });
-    child.once('exit', code => reject(new Error('serve exited ' + code + ': ' + stderr)));
-  });
+    const servers = spawnSync('ps', ['-A', '-o', 'pid=,ppid='], { encoding: 'utf8' }).stdout.trim().split('\n')
+      .map(line => line.trim().split(/\s+/).map(Number)).filter(([, ppid]) => ppid === child.pid);
+    assert.equal(servers.length, 1);
+    return { child, url, exited, stderr: () => stderr, serverPid: servers[0]![0]! };
+  };
+  const serve = await startServe();
+  const url = serve.url;
   assert.match(url, /^http:\/\/127\.0\.0\.1:\d+$/);
   const auth = (value: string) => ({ authorization: 'Bearer ' + value });
   const get = async (path: string, value = reader) => {
@@ -381,16 +389,25 @@ test('real mypi serve on loopback: bearer auth, read paging with a cursor, write
   assert.deepEqual([recorded.event_type, recorded.text], ['worktree_created', 'worktree ' + worktree + ', branch task/FXT-1-remote, base main']);
   assert.equal(existsSync(join(dir, 'laptop-unused')), false);
 
-  process.kill(-child.pid!, 'SIGINT');
-  assert.equal(await exited, 0);
-  assert.match(stderr, / \/v1\/messages 403 reader/);
-  assert.match(stderr, / \/v1\/messages 201 writer/);
-  assert.match(stderr, / \/ 200 -/);
-  assert.match(stderr, / \/v1\/session 200 reader/);
-  assert.match(stderr, / \/mcp 401 -/);
-  assert.match(stderr, / \/mcp 405 reader/);
-  assert.match(stderr, / \/mcp 200 writer/);
-  assert.match(stderr, / \/v1\/ops 200 laptop/);
-  assert.match(stderr, / \/v1\/ops 403 reader/);
-  for (const secret of [reader, writer, viewer, laptopToken, phoneToken, 'один', 'два', 'Удалённая', 'с другой машины', 'remote source']) assert.equal(stderr.includes(secret), false, secret);
+  process.kill(-serve.child.pid!, 'SIGINT');
+  while (serve.child.exitCode === null && serve.child.signalCode === null) {
+    try { process.kill(serve.serverPid, 'SIGINT'); } catch { break; }
+    await sleep(1);
+  }
+  assert.equal(await serve.exited, 0);
+  assert.throws(() => process.kill(serve.serverPid, 0), { code: 'ESRCH' });
+  assert.match(serve.stderr(), / \/v1\/messages 403 reader/);
+  assert.match(serve.stderr(), / \/v1\/messages 201 writer/);
+  assert.match(serve.stderr(), / \/ 200 -/);
+  assert.match(serve.stderr(), / \/v1\/session 200 reader/);
+  assert.match(serve.stderr(), / \/mcp 401 -/);
+  assert.match(serve.stderr(), / \/mcp 405 reader/);
+  assert.match(serve.stderr(), / \/mcp 200 writer/);
+  assert.match(serve.stderr(), / \/v1\/ops 200 laptop/);
+  assert.match(serve.stderr(), / \/v1\/ops 403 reader/);
+  for (const secret of [reader, writer, viewer, laptopToken, phoneToken, 'один', 'два', 'Удалённая', 'с другой машины', 'remote source']) assert.equal(serve.stderr().includes(secret), false, secret);
+  const restarted = await startServe();
+  process.kill(restarted.child.pid!, 'SIGTERM');
+  assert.equal(await restarted.exited, 0);
+  assert.throws(() => process.kill(restarted.serverPid, 0), { code: 'ESRCH' });
 });
