@@ -6,6 +6,10 @@ match the GitHub releases.
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-23
+
+Upgrading from v0.13.0: `git pull --ff-only`, install the locked dependencies and build; no migrations; reload or restart Claude Code and Pi sessions so they read the new skills and roles.
+
 ### Changed
 
 - Plan as a page (MP-205): a plan is now one HTML page `plan.html` in the task folder, made from the template `docs/plan-template.html` — the gist and a decision map at the top, diagrams, the work in plain words and the checks below it, the executor's steps and the file map collapsed at the bottom; `/plan`, `/do`, `/flow`, the plan writer and the Pi planner and flow write, publish and read it, and `/plan` checks the page's render on derive. Tasks planned earlier with `plan.md` keep working. Takes effect after the engine update.
