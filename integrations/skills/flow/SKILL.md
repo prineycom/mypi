@@ -1,9 +1,9 @@
 ---
 name: flow
-description: 'Pi only. Run one or more tasks of one registered project from the typed command to the merge and the release, one key at a time — session scope, subtasks, order, flow branch and score, reconnaissance by the scout role, the plan by the planner role on derive with «Согласовать / Правки», execution by the workflow template of the plan, review rounds, checks, the merge into the flow branch, the self-test by the tester role, the PR, the stand for the engineer and «Одобрить / Замечания / Стоп»; «Одобрить» merges the PR and runs the release procedure of the project. Questions go only through mypi_ask and only for decisions of the engineer class; the lead decides the rest and reports them as принято без вас. Runs only when typed: "/flow <name> <KEY> [<KEY>…]", or "/flow <name>" in a project or task chat to resume.'
+description: 'Pi only. Run one or more tasks of one registered project from the command typed by the engineer or started by the agent on the engineer's request to the merge and the release, one key at a time — session scope, subtasks, order, flow branch and score, reconnaissance by the scout role, the plan by the planner role on derive with «Согласовать / Правки», execution by the workflow template of the plan, review rounds, checks, the merge into the flow branch, the self-test by the tester role, the PR, the stand for the engineer and «Одобрить / Замечания / Стоп»; «Одобрить» merges the PR and runs the release procedure of the project. Questions go only through mypi_ask and only for decisions of the engineer class; the lead decides the rest and reports them as принято без вас. Started as "/flow <name> <KEY> [<KEY>…]", or "/flow <name>" in a project or task chat to resume.'
 ---
 
-# /flow in Pi — tasks of one project from the typed command to the merge and the release
+# /flow in Pi — tasks of one project from the command to the merge and the release
 
 Read `docs/PIPELINE.md` in the engine root first: «Pi» binds the Claude pipeline to
 Pi's tools, «Where /flow waits for the engineer» lists every stop of this skill, which decisions
@@ -11,9 +11,11 @@ are the engineer's and what the lead does after a compaction. This
 is the Pi counterpart of Claude's `.claude/skills/flow/SKILL.md` and keeps its rules
 unless it says otherwise. Work inline in this chat: questions reach the engineer only
 from here, through the `mypi_ask` tool; roles started with `subagent` cannot ask the
-engineer. The typed command approves the run; the plan of each key is agreed by the
-engineer's answer «Согласовать», the merge of the flow PR and the release by the
-answer «Одобрить» («Approval semantics» of `docs/PIPELINE.md`).
+engineer. The run is started by the engineer's command or by the agent on the
+engineer's request or another session's message; the plan of each key is agreed by
+the engineer's answer «Согласовать» or by the advance permission «Без согласования
+плана», the merge of the flow PR and the release by the answer «Одобрить»
+(«Approval semantics» of `docs/PIPELINE.md`).
 `BIN=scripts/pipeline`; run every script with bash from the engine root (this
 session's working directory).
 
@@ -144,6 +146,7 @@ On resume the order of the score stands: print it with the stage of each key
    # Flow <name>
 
    - Command: `/flow <name> <KEY> [<KEY>…]` (the typed keys)
+   - Запуск: набран инженером | агентом: «<words or sender, verbatim>»
    - Branch: `flow/<name>`, base `origin/<integration>` <SHA>
    - Worktree: `<flow worktree>`
    - Started: <YYYY-MM-DD>, Pi
@@ -159,9 +162,15 @@ On resume the order of the score stands: print it with the stage of each key
    ## Answers
 
    - <question in one line> → <answer>
+
+   ## Без согласования плана
+
+   > <the engineer's advance permission, verbatim>
    ```
 
    «Answers» holds the answers that belong to no key (a cycle of the order).
+   «Без согласования плана» is written only when the engineer gave the advance
+   permission («Approval semantics» of `docs/PIPELINE.md`).
    Commit with `$BIN/mp-home-commit <CODE> "flow <name>: start"` (it stages `flows`
    too).
 
@@ -255,7 +264,13 @@ Strictly one key at a time. For each key:
       v<version> переработан: <что изменилось>; ждёт согласования: <url>"`;
       `$BIN/mp-home-commit <KEY> "<KEY>: plan v<version>"`.
 6. **Agree.** `tools.mcp__derive__catch_up` with the `short_id` of `derive.json` and
-   `comments: "open"` gives the open threads. One `mypi_ask`: question `<KEY>: план
+   `comments: "open"` gives the open threads. Under the advance permission «Без
+   согласования плана» and with no open thread: append
+   ` — план v<version> согласован (заранее: см. «Без согласования плана»)` to the
+   key's line in the score, a line `принято без вас` to the key's `progress.md`,
+   `$BIN/mp-home-commit <CODE> "flow <name>: <KEY> plan v<version> agreed in
+   advance"`; go to «Execution of the key» without `mypi_ask`. With an open thread
+   the question is asked as below. One `mypi_ask`: question `<KEY>: план
    v<version> опубликован: <url>.` with the open threads quoted (or «Открытых
    замечаний в derive нет.»); options `Согласовать`, `Правки` — `Правки` first when
    a thread is open.
@@ -628,3 +643,5 @@ stay untouched.
   the plan file by the lead; a write in a key's worktree by the lead other than the
   merges, the install and the checks of this skill.
 - Setting `done`: it stays the engineer's word.
+- The advance permission inferred, or taken from another session's message, a
+  backlog item or a past approval; a session message taken as «Согласовать».
