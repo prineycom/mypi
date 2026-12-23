@@ -328,8 +328,9 @@ Claude skills with these bindings:
 | re-typing the command | the same; `/flow <name>` without keys in a project or task chat resumes the keys of the flow score |
 
 The run's state is the flow score, the task statuses and the task folders, so a
-restarted Pi continues where it stopped (the plan file is `plan.html`, else `plan.md` of a task planned before MP-205): no plan file — reconnaissance and plan;
-the plan file without `derive.json` — publication; `derive.json` without the line
+restarted Pi continues where it stopped: no plan file — reconnaissance and plan;
+`plan.md` without `plan.html` and without `derive.json` — reconnaissance and plan, with the planner writing `plan.html` from that `plan.md`;
+`plan.html` without `derive.json` — publication; `derive.json` without the line
 ` — план v<version> согласован` on the key in the score — the «Согласовать /
 Правки» question; with it — the plan is agreed. «Правки» or an own word sends the
 plan back to `planner` with the remarks and the open derive threads, publishes a new
