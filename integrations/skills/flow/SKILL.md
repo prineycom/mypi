@@ -201,7 +201,9 @@ Strictly one key at a time. For each key:
    - no plan file → step 3 with the key's scout answer; when this run has none,
      run `subagent({ agent: "scout", task })` for the key first, as in
      «Reconnaissance up front»;
-   - the plan file without `derive.json` → step 5;
+   - `plan.md` without `plan.html` and without `derive.json` → step 3 as for no plan
+     file, and the planner's task in step 4 also carries the path of that `plan.md`: the planner writes `plan.html` from it;
+   - `plan.html` without `derive.json` → step 5;
    - `derive.json`, and the key's line in the score has no ` — план v<version>
      согласован` with the version of `derive.json` → step 6;
    - that mark is there → «Execution of the key».
