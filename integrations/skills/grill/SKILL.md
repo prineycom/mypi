@@ -168,6 +168,6 @@ The summary has four parts:
 
 ## Scope
 
-The skill creates no tasks, changes no statuses, writes no `plan.md` and no code. It does
+The skill creates no tasks, changes no statuses, writes no plan (`plan.html`) and no code. It does
 not change a task's plan: if a task's plan was grilled, the summary names what in the
 plan disagrees with the answers.
