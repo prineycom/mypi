@@ -24,7 +24,7 @@ The Session with an `org` Scope. Exactly one per Organization. Works for all reg
 The Session with a `project` Scope. Exactly one per Project. Works in the context of the whole Project, opens and manages its Task chats, receives their Events unless the Organization chat started the turn or last wrote to the Task.
 
 ## Task chat
-The Session with a `task` Scope. Bound to one Task; works only in that Task's context, in its own worktree. Manages nothing except the pipeline skills the engineer types in it, which may run its Task and its Subtasks (docs/PIPELINE.md «Session scope»).
+The Session with a `task` Scope. Bound to one Task; works only in that Task's context, in its own worktree. Manages nothing except the pipeline skills the engineer types in it, and /flow the agent starts there on the engineer's request, which may run its Task and its Subtasks (docs/PIPELINE.md «Session scope»).
 
 ## Task
 The unit of work recorded in the database (formerly "request"). A Task belongs to a Project. A Task chat exists only for an existing Task.
