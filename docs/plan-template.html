@@ -1,0 +1,489 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>[КЛЮЧ] — план: [название задачи]</title>
+<meta name="yokemate-kind" content="plan">
+<style>
+/* derive-page-css v1 2026-10-02 · источник: страница «Контракт страниц Derive» */
+:root{color-scheme:light dark;--paper:#f7f7f5;--panel:#fff;--ink:#1d1f21;--soft:#5a5f66;--line:#dcdde0;--primary:#2b5cab;--accent:#a86a12;--ok:#2d7a46;--fail:#b3362b;--sans:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;--mono:ui-monospace,"JetBrains Mono","SF Mono",Menlo,Consolas,monospace}
+@media (prefers-color-scheme:dark){:root{--paper:#16181b;--panel:#1f2226;--ink:#e6e7e9;--soft:#a3a8b0;--line:#33373d;--primary:#7fa6e6;--accent:#d9a24a;--ok:#6cc08a;--fail:#ec7a6f}}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.6 var(--sans);overflow-wrap:break-word}
+main{max-width:960px;margin:0 auto;padding:40px 24px 64px}
+@media (max-width:600px){main{padding:24px 16px 40px}}
+.kind{margin:0 0 4px;font-size:13px;letter-spacing:.06em;text-transform:uppercase;color:var(--soft)}
+h1{margin:0 0 16px;font-size:clamp(26px,5vw,32px);line-height:1.2;font-weight:600}
+h2{margin:40px 0 8px;padding-top:16px;border-top:1px solid var(--line);font-size:22px;line-height:1.25;font-weight:600}
+h3{margin:24px 0 8px;font-size:17px;font-weight:600}
+p,ul,ol,dl{margin:8px 0}
+ul,ol{padding-left:24px}
+li{margin:2px 0}
+a{color:var(--primary)}
+strong{font-weight:600}
+code{font:13px var(--mono);background:var(--panel);border:1px solid var(--line);border-radius:4px;padding:0 4px}
+pre{margin:16px 0;padding:16px;font:13px/1.5 var(--mono);background:var(--panel);border:1px solid var(--line);border-radius:6px;overflow-x:auto;white-space:pre}
+pre code{border:0;padding:0;background:none}
+.meta{display:flex;flex-wrap:wrap;gap:4px 24px;margin:0 0 24px;padding:0 0 16px;border-bottom:1px solid var(--line);font-size:14px}
+.meta div{display:flex;gap:6px}
+.meta dt{color:var(--soft)}
+.meta dd{margin:0}
+.answer{margin:16px 0;padding:16px;background:var(--panel);border:1px solid var(--line);border-left:3px solid var(--primary);border-radius:6px}
+.answer>:first-child{margin-top:0}.answer>:last-child{margin-bottom:0}
+.table{margin:16px 0;overflow-x:auto;border:1px solid var(--line);border-radius:6px}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{min-width:7em;padding:8px 12px;text-align:left;vertical-align:top;border-bottom:1px solid var(--line);overflow-wrap:normal}
+th{background:var(--panel);font-weight:600}
+tr:last-child td{border-bottom:0}
+tr:has(+ .note-row[hidden]:last-child) td{border-bottom:0}
+.mark{display:inline-block;padding:0 8px;border-radius:999px;font-size:12px;line-height:1.7;white-space:nowrap}
+.ok{color:var(--ok);background:color-mix(in srgb,var(--ok) 14%,transparent)}
+.unchecked{color:var(--accent);background:color-mix(in srgb,var(--accent) 16%,transparent)}
+.fail,.risk{color:var(--fail);background:color-mix(in srgb,var(--fail) 13%,transparent)}
+.low{color:var(--soft);background:color-mix(in srgb,var(--soft) 14%,transparent)}
+.hint{margin:16px 0;padding:8px 16px;border:1px dashed var(--accent);border-radius:6px;font-size:14px;color:var(--soft)}
+.mermaid{margin:16px 0;padding:16px;background:var(--panel);border:1px solid var(--line);border-radius:6px;overflow-x:auto;text-align:center}
+img,svg,video{max-width:100%;height:auto}
+footer{margin-top:64px;padding-top:16px;border-top:1px solid var(--line);font-size:13px;color:var(--soft)}
+/* YM-368 prototype styles · only the variables of derive-page-css v1 */
+.meta div{align-items:baseline}
+.marks-bar{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;margin:16px 0;padding:8px 12px;border:1px solid var(--line);border-radius:6px;font-size:14px}
+.marks-bar .sync{color:var(--soft);flex:1 1 240px;min-width:0}
+.marks-bar .sync.bad{color:var(--fail)}
+.btn{font:600 14px/1.2 var(--sans);color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:8px 14px;cursor:pointer}
+.btn:focus-visible,.dec button:focus-visible,.tab:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
+.btn.primary{color:var(--paper);background:var(--primary);border-color:var(--primary)}
+.btn.quiet{color:var(--soft)}
+.mark.cur{color:var(--primary);background:color-mix(in srgb,var(--primary) 14%,transparent)}
+.phase-head{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px}
+.phase-head h2{margin:0;padding:0;border:0;flex:1 1 auto}
+.phase-head .mark{font-size:13px}
+.agree{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin:16px 0;padding:12px 16px;background:var(--panel);border:1px solid var(--line);border-radius:6px}
+.agree .who{font-size:14px;color:var(--soft)}
+.dec{display:inline-flex;gap:4px;flex-wrap:wrap}
+.dec button{font:600 13px/1.3 var(--sans);color:var(--soft);background:var(--paper);border:1px solid var(--line);border-radius:999px;padding:3px 10px;cursor:pointer}
+.dec button[aria-pressed="true"][data-v="yes"]{color:var(--ok);border-color:var(--ok);background:color-mix(in srgb,var(--ok) 14%,transparent)}
+.dec button[aria-pressed="true"][data-v="talk"]{color:var(--accent);border-color:var(--accent);background:color-mix(in srgb,var(--accent) 16%,transparent)}
+.dec button[aria-pressed="true"][data-v="fix"]{color:var(--accent);border-color:var(--accent);background:color-mix(in srgb,var(--accent) 16%,transparent)}
+.dec button[aria-pressed="true"][data-v="no"]{color:var(--fail);border-color:var(--fail);background:color-mix(in srgb,var(--fail) 13%,transparent)}
+td.decide{white-space:nowrap}
+.steps{list-style:none;padding:0}
+.steps li{margin:6px 0;padding:8px 12px;background:var(--panel);border:1px solid var(--line);border-radius:6px}
+.steps label{display:flex;gap:10px;align-items:flex-start;cursor:pointer}
+.steps input{margin:5px 0 0;width:16px;height:16px;flex:none;accent-color:var(--ok)}
+.steps li.done label{color:var(--soft)}
+.steps li.done .t{text-decoration:line-through}
+.lines{padding-left:0;list-style:none}
+.lines li{margin:4px 0;padding:6px 12px;border-left:3px solid var(--line);background:var(--panel)}
+.lines li code{background:transparent;border:0;padding:0}
+.file{margin:16px 0 4px;font-size:15px}
+.file .stat{color:var(--soft);font:13px var(--mono);margin-left:8px}
+.verdict{display:inline-block;padding:0 8px;border-radius:999px;font-size:13px;line-height:1.8}
+.canvas-slot{margin:16px 0;padding:24px 16px;border:1px dashed var(--accent);border-radius:6px;text-align:center;color:var(--soft);font-size:14px}
+.canvas-slot a{display:inline-block;margin-top:8px}
+.kv{display:grid;grid-template-columns:minmax(120px,max-content) 1fr;gap:4px 16px;margin:8px 0;font-size:15px}
+.kv dt{color:var(--soft)}
+.kv dd{margin:0}
+.small{font-size:14px;color:var(--soft)}
+/* device А — tabs */
+.tabs{position:sticky;top:0;z-index:3;display:flex;flex-wrap:wrap;gap:4px;margin:16px 0 0;padding:8px 0 0;background:var(--paper);border-bottom:1px solid var(--line)}
+.tab{display:inline-flex;align-items:center;gap:8px;min-height:44px;font:600 15px/1.3 var(--sans);color:var(--soft);background:transparent;border:1px solid transparent;border-radius:6px 6px 0 0;padding:8px 14px;cursor:pointer;text-decoration:none}
+.tab[aria-selected="true"]{color:var(--ink);background:var(--panel);border-color:var(--line);border-bottom-color:var(--panel);margin-bottom:-1px}
+.tabs .mark{font-size:12px}
+.panel{display:none;padding-top:8px}
+.panel[data-active="true"]{display:block}
+.panel h2{border-top:0;margin-top:24px}
+.panel h2:first-child{margin-top:16px;padding-top:0}
+.panel .phase-head{display:none}
+.talk-box{display:flex;flex-direction:column;gap:8px;margin-top:4px}
+.talk-box[hidden]{display:none}
+.talk-box label{font-size:13px;color:var(--soft)}
+textarea{width:100%;min-height:72px;font:14px/1.5 var(--sans);color:var(--ink);background:var(--paper);border:1px solid var(--line);border-radius:6px;padding:8px}
+.sent{padding:8px 12px;border-left:3px solid var(--accent);background:var(--paper);font-size:14px}
+.term-word{font:inherit;color:inherit;background:none;border:0;border-bottom:1px dotted var(--soft);padding:2px 0;cursor:pointer}
+.term-def{display:block;margin:4px 0 8px;padding:8px 12px;border-left:3px solid var(--accent);background:var(--paper);font-size:14px}
+.term-def[hidden]{display:none}
+/* device Б — feed */
+details.phase{margin:16px 0;border:1px solid var(--line);border-radius:6px;background:var(--panel)}
+details.phase>summary{list-style:none;cursor:pointer;padding:12px 16px}
+details.phase>summary::-webkit-details-marker{display:none}
+details.phase>summary .phase-head h2{font-size:20px}
+details.phase>summary .chev{color:var(--soft);font-size:13px}
+details.phase[open]>summary{border-bottom:1px solid var(--line)}
+details.phase>.body{padding:0 16px 16px}
+details.phase .body h2{border-top:0;font-size:18px;margin-top:24px;padding-top:0}
+/* device В — status panel */
+.status-panel{margin:16px 0 24px;padding:12px 16px;background:var(--panel);border:1px solid var(--line);border-radius:6px}
+.status-panel .row{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;font-size:14px}
+.status-panel .row+.row{margin-top:8px}
+.status-panel .key{font-weight:600;font-size:16px}
+.status-panel .cur{font-weight:600}
+.status-panel[data-closed] .cur{color:var(--ok)}
+section.phase{margin-top:32px}
+section.phase>.phase-head{padding-top:16px;border-top:1px solid var(--line)}
+section.phase .body h2{border-top:0;font-size:18px;margin-top:24px;padding-top:0}
+@media (max-width:600px){.tab{padding:8px 10px;font-size:14px}}
+@media print{.tabs{display:none}.panel{display:block}.panel .phase-head{display:flex}#phaseEmpty{display:none}}
+</style>
+<style>
+/* yokemate look v1 · по снимку app.strix.ai, YM-427 · поверх derive-page-css v1 */
+@font-face{font-family:Geist;src:url(https://draft.yokeloop.com/blob/3626eba547294501c8a4d662c7d9ea3b49734409a4c5a1ccf12fa86429b1687e.woff2) format("woff2");font-weight:100 900;font-style:normal;font-display:swap}
+@font-face{font-family:"Geist Mono";src:url(https://draft.yokeloop.com/blob/5d93ee62680bbec1abc5405c2658311f9396f6f9a821ef8551ec463887e600d4.woff2) format("woff2");font-weight:100 900;font-style:normal;font-display:swap}
+:root{color-scheme:dark light;--paper:#000;--panel:#0a0a0a;--ink:#fff;--soft:#ffffff99;--line:#ffffff12;--primary:#52a8ff;--accent:#ff990a;--ok:#62c073;--fail:#ff6166;--subtle:#8f8f8f;--line-strong:#ffffff2e;--hover:#ffffff0d;--code-bg:#080808;--radius:10px;--chart-1:#52a8ff;--chart-2:#62c073;--chart-3:#f5c400;--chart-4:#ff990a;--chart-5:#ff6166;--chart-6:#a78bfa;--chart-7:#f472b6;--chart-8:#2dd4bf;--sans:Geist,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;--mono:"Geist Mono",ui-monospace,"SF Mono",Menlo,Consolas,monospace}
+@media (prefers-color-scheme:light){:root{--paper:#fff;--panel:#fafafa;--ink:#000;--soft:#00000099;--subtle:#707070;--line:#00000014;--line-strong:#0000002e;--hover:#0000000a;--code-bg:#f7f7f7;--primary:#0068d6;--accent:#a35200;--ok:#2d7a46;--fail:#c62828}}
+@media print{:root{--paper:#fff;--panel:#fafafa;--ink:#000;--soft:#00000099;--subtle:#707070;--line:#00000014;--line-strong:#0000002e;--hover:#0000000a;--code-bg:#f7f7f7;--primary:#0068d6;--accent:#a35200;--ok:#2d7a46;--fail:#c62828}}
+/* text */
+body{font:14px/1.65 var(--sans);-webkit-font-smoothing:antialiased}
+main{max-width:1024px;padding:48px 24px 64px}
+@media (max-width:600px){main{padding:24px 16px 40px}}
+h1{font-size:24px;font-weight:600}
+h2{font-size:18px;font-weight:600;border-top:1px solid var(--line)}
+h3{font-size:14px;font-weight:600}
+.kind{font-size:12px;letter-spacing:0;text-transform:none;color:var(--soft)}
+a{color:var(--primary);text-decoration:none}
+a:hover{text-decoration:underline}
+/* cards */
+.answer,.agree,.marks-bar,.hint,.canvas-slot,.steps li,.mermaid,.table{border:1px solid var(--line);border-radius:var(--radius);background:transparent}
+.marks-bar{padding:12px 16px;font-size:13px}
+/* buttons */
+.btn{height:36px;padding:0 14px;font:500 14px/1.2 var(--sans);background:transparent;border:1px solid var(--line-strong);border-radius:8px}
+.btn.primary{color:var(--paper);background:var(--ink);border:0}
+.btn.primary:hover{opacity:.85}
+.dec button{font:500 12px/1.3 var(--sans);border-radius:8px;border-color:var(--line)}
+/* marks: a dot and a word */
+.mark{padding:0;border-radius:0;font-size:12px}
+.mark::before{content:"";display:inline-block;width:6px;height:6px;margin-right:6px;border-radius:50%;background:currentColor;vertical-align:middle}
+.mark.ok,.mark.cur,.mark.unchecked,.mark.fail,.mark.risk,.mark.low{background:transparent}
+.mark.ok{color:var(--ok)}
+.mark.cur{color:var(--primary)}
+.mark.unchecked{color:var(--accent)}
+.mark.fail,.mark.risk{color:var(--fail)}
+.mark.low{color:var(--soft)}
+.phase-head .mark{font-size:12px}
+.tab .mark[data-phase-mark]{font-size:0}
+.tab .mark[data-phase-mark]::before{width:8px;height:8px;margin-right:0}
+/* tabs */
+.tabs{position:sticky;gap:4px;padding:0;background:var(--paper);border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
+.tab{gap:6px;min-height:44px;padding:10px 12px;font:500 14px/1.3 var(--sans);color:var(--soft);background:transparent;border:0;border-radius:0}
+.tab:hover{text-decoration:none}
+.tab[aria-selected="true"]{margin-bottom:0;color:var(--ink);background:transparent;border:0;box-shadow:inset 0 -2px 0 var(--ink)}
+.tab .ico{flex:none;width:14px;height:14px}
+.tab .count{font-size:13px;color:var(--soft);font-variant-numeric:tabular-nums}
+/* tables */
+.table{overflow-x:auto;-webkit-overflow-scrolling:touch;border:1px solid var(--line);border-radius:var(--radius)}
+th{padding:9px 12px;font-size:13px;font-weight:500;color:var(--soft);background:var(--panel);border-bottom:1px solid var(--line);white-space:nowrap}
+td{padding:12px;font-size:14px;border-bottom:1px solid var(--line)}
+tbody tr:hover td{background:var(--hover)}
+th.num,td.num{text-align:right;font-variant-numeric:tabular-nums}
+/* code */
+code{font:13px var(--mono);background:var(--panel);border:1px solid var(--line);border-radius:4px;padding:1px 6px}
+.code{margin:16px 0;background:var(--code-bg);border:1px solid var(--line);border-radius:var(--radius);overflow:hidden}
+.code-head{padding:8px 16px;font-size:12px;color:var(--subtle);border-bottom:1px solid var(--line)}
+.code pre{margin:0;padding:14px 16px;font:13px/1.6 var(--mono);background:none;border:0;border-radius:0}
+/* the header of the ticket's document */
+.crumbs{margin:0 0 8px;font-size:12px;color:var(--ink)}
+.crumbs span{color:var(--soft)}
+.crumbs .sep{margin:0 6px}
+.crumbs a{color:var(--ink)}
+.status-panel{display:flex;align-items:center;gap:6px;margin:0 0 16px;padding:0;font-size:12px;color:var(--soft);background:none;border:0}
+.status-panel .dot{flex:none;width:6px;height:6px;border-radius:50%;background:var(--primary)}
+.status-panel[data-closed] .dot{background:var(--ok)}
+dl.meta{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px 24px;padding:0;border-bottom:0}
+dl.meta div{display:block}
+dl.meta dt{font-size:11px;color:var(--soft)}
+dl.meta dd{font-size:13px}
+dl.meta dd code{padding:0;font-family:var(--mono);background:none;border:0}
+/* the row of the decisions' numbers */
+.dec-kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px;margin:16px 0}
+@media (max-width:600px){.dec-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.dec-kpis span{font-size:13px;color:var(--soft)}
+.dec-kpis b{display:block;font-size:30px;font-weight:600;line-height:1.2;font-variant-numeric:tabular-nums}
+.dec-kpis .share{grid-column:1/-1;display:flex;height:4px}
+.dec-kpis .share i{flex:0 0 0}
+[data-share="yes"]{background:var(--ok)}
+[data-share="talk"]{background:var(--accent)}
+[data-share="no"]{background:var(--fail)}
+[data-share="none"]{background:var(--line-strong)}
+/* charts */
+.chart{margin:16px 0;border:1px solid var(--line);border-radius:var(--radius)}
+.chart-head{display:flex;justify-content:space-between;gap:12px;padding:12px 16px;border-bottom:1px solid var(--line)}
+.chart-head figcaption{font-size:13px;font-weight:500}
+.legend{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:4px 12px;margin:0;padding:0;list-style:none;font-size:11px;color:var(--soft)}
+.legend li{display:flex;align-items:center;gap:6px;margin:0}
+.legend li::before{content:"";flex:none;width:8px;height:8px;border-radius:50%;background:var(--c)}
+.chart-plot{padding:16px;overflow-x:auto}
+.chart-plot svg{display:block;width:100%;min-width:520px;height:auto}
+.chart[data-chart="donut"] .chart-plot{display:flex;flex-wrap:wrap;gap:24px;align-items:center}
+.chart[data-chart="donut"] .chart-plot svg{width:200px;min-width:0}
+.chart[data-chart="donut"] .legend{flex-direction:column;justify-content:flex-start;gap:6px}
+.chart[data-chart="donut"] .legend li::before{width:3px;height:12px;border-radius:0}
+.chart[data-chart="donut"] .legend .name{color:var(--ink)}
+.chart text{font:11px var(--sans);fill:var(--soft)}
+.chart text.total-label{font-size:12px}
+.chart text.total{font-size:24px;font-weight:600;fill:var(--ink)}
+.chart .grid{stroke:var(--line)}
+.c1{--c:var(--chart-1)}.c2{--c:var(--chart-2)}.c3{--c:var(--chart-3)}.c4{--c:var(--chart-4)}.c5{--c:var(--chart-5)}.c6{--c:var(--chart-6)}.c7{--c:var(--chart-7)}.c8{--c:var(--chart-8)}
+.chart .line,.chart .arc{stroke:var(--c)}
+.chart .bar{fill:var(--c)}
+.chart-error{font-size:13px;color:var(--fail)}
+@media (max-width:600px){.table.fold thead{display:none}.table.fold tr{display:flex;flex-direction:column;gap:2px;padding:12px;border-bottom:1px solid var(--line)}.table.fold tr:last-child{border-bottom:0}.table.fold td{padding:0;border:0}.table.fold td.state{order:-1}.table.fold td:last-child:not(.state){color:var(--soft)}}
+@media print{.tabs,.marks-bar{display:none}}
+</style>
+<style>
+/* plan page v1 · MP-205 · поверх yokemate look v1 · только переменные двух блоков выше */
+html{scroll-padding-top:64px}
+.tabs .tab{min-height:40px;padding:8px 10px;font-size:13px}
+.sub{margin:0 0 12px;font-size:13px;color:var(--soft)}
+.quote{margin:8px 0;padding:8px 14px;border-left:3px solid var(--accent);background:var(--panel)}
+.quote p{margin:4px 0}
+.dmap{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:12px;margin:16px 0}
+.dcard{display:flex;flex-direction:column;gap:6px;padding:14px 16px;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius)}
+.dcard .top{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+.dcard .n{font:12px var(--mono);color:var(--subtle)}
+.dcard .q{margin:0;font-size:13px;color:var(--soft)}
+.dcard .a{margin:0;font-weight:600}
+.dcard .ch{margin:0;font-size:13px}
+.dcard .more{margin-top:auto;padding-top:4px;font-size:13px}
+.ddet{margin:10px 0;padding:10px 14px;border-left:3px solid var(--line-strong)}
+.ddet h3{margin:0 0 4px}
+.ddet p{margin:4px 0}
+.ddet .src{font-size:12px;color:var(--subtle)}
+.ddet:target{border-left-color:var(--primary);background:var(--hover);outline:1px solid var(--primary);outline-offset:2px}
+.dia{margin:16px 0;padding:16px;border:1px solid var(--line);border-radius:var(--radius);overflow-x:auto}
+.dia svg{display:block;width:100%;min-width:680px;height:auto}
+.dia figcaption{margin-top:8px;font-size:13px;color:var(--soft)}
+.dia text{font:12px var(--sans);fill:var(--ink)}
+.dia text.h{font-size:14px;font-weight:600}
+.dia text.s{fill:var(--soft)}
+.dia .box{fill:var(--panel);stroke:var(--line-strong)}
+.dia .hot{fill:color-mix(in srgb,var(--primary) 12%,transparent);stroke:var(--primary)}
+.dia .fold{fill:none;stroke:var(--line-strong);stroke-dasharray:4 4}
+.dia .wire{fill:none;stroke:var(--soft);stroke-width:1.5}
+.dia .tip{fill:var(--soft)}
+.blocks{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:12px;margin:16px 0}
+.block{padding:14px 16px;border:1px solid var(--line);border-radius:var(--radius)}
+.block h3{margin:0 0 6px}
+.block p{margin:0}
+details.ref{margin:16px 0;border:1px solid var(--line);border-radius:var(--radius)}
+details.ref>summary{cursor:pointer;padding:12px 16px;font-weight:600}
+details.ref[open]>summary{border-bottom:1px solid var(--line)}
+details.ref>.body{padding:0 16px 16px}
+details.ref h3{margin-top:24px}
+.step{margin:12px 0;padding:12px 16px;border:1px solid var(--line);border-radius:var(--radius)}
+.step h4{margin:0 0 6px;font-size:14px;font-weight:600}
+.step ul{margin:4px 0}
+.step .chk{margin-top:6px;font-size:13px}
+</style>
+</head>
+<body>
+<!--
+  Plan page template (docs/PLAN-FORMAT.md). To write a plan:
+  copy this file into the task folder as plan.html, replace everything in square brackets,
+  delete the placeholder cards, rows and steps you do not need and repeat the ones you need.
+  Do not touch the three style blocks. Do not add scripts, external libraries, mermaid or
+  external links; the only external addresses are the two fonts in the second style block.
+  Page text is for the engineer: Russian, plain words; code names stay as they are.
+-->
+<main>
+<!-- Header: key, title, version and status. Read by the engineer and by /plan's check. Mandatory. -->
+<header>
+<nav class="crumbs" aria-label="Путь"><span>[организация]</span><span class="sep" aria-hidden="true">›</span><span>[проект]</span><span class="sep" aria-hidden="true">›</span>План</nav>
+<p class="kind">План</p>
+<h1>[КЛЮЧ] — [суть задачи одной фразой]</h1>
+<div class="status-panel" aria-label="Вид и версия"><span class="dot" aria-hidden="true"></span><span>План · версия [N] · ждёт согласования</span></div>
+<dl class="meta">
+<div><dt>Задача</dt><dd><code>[КЛЮЧ]</code></dd></div>
+<div><dt>Проект</dt><dd><code>[организация/проект]</code></dd></div>
+<div><dt>Дата</dt><dd>[ГГГГ-ММ-ДД ЧЧ:ММ] UTC</dd></div>
+<div><dt>Версия</dt><dd>[N]</dd></div>
+<div><dt>Статус</dt><dd>ждёт согласования</dd></div>
+<div><dt>Общий план</dt><dd>[ссылка на общий план или: Общего плана нет]</dd></div>
+</dl>
+</header>
+
+<!-- Sticky table of contents: one link per section below, same order. Mandatory. -->
+<nav class="tabs" aria-label="Разделы">
+<a class="tab" href="#short">Коротко</a>
+<a class="tab" href="#decisions">Карта решений</a>
+<a class="tab" href="#how">Как устроено</a>
+<a class="tab" href="#work">Что сделаем</a>
+<a class="tab" href="#acceptance">Как проверим</a>
+<a class="tab" href="#out-of-scope">Не входит</a>
+<a class="tab" href="#executor">Для исполнителя</a>
+<a class="tab" href="#files">Карта файлов</a>
+<a class="tab" href="#requests">Просьбы</a>
+</nav>
+
+<!-- 1. Short: now, then, what it means for the engineer. The engineer reads it first; no internal names. In a rework plan it starts with the engineer's remarks, each verbatim. Mandatory. -->
+<section id="short">
+<h2>Коротко</h2>
+<div class="answer">
+<ul>
+<li><strong>Сейчас</strong> [как устроено сейчас и в чём проблема, простыми словами].</li>
+<li><strong>Будет</strong> [что изменится после задачи].</li>
+<li><strong>Для вас</strong> это значит: [что инженер увидит и как это меняет его работу].</li>
+</ul>
+</div>
+<details class="ref">
+<summary>Ваши слова дословно ([КЛЮЧ])</summary>
+<div class="body">
+<p class="sub">[КЛЮЧ], запрос инженера:</p>
+<div class="quote"><p>[запрос инженера дословно, без правок]</p></div>
+</div>
+</details>
+</section>
+
+<!-- 2. Decision map: the plan's «Решения плана». One card per key choice with who decided it, and one detail #d-N per card with the reason and the source. The engineer reads it; /flow and the question check rely on it. Mandatory. -->
+<section id="decisions">
+<h2>Карта решений</h2>
+<p class="sub">Это раздел «Решения плана»: каждая карточка — один ключевой выбор. Пометка говорит, кто решил: <span class="mark ok">инженер дословно</span> — ваши слова; <span class="mark cur">решено без вас</span> — выбор ведущего, который вы можете отменить; <span class="mark unchecked">допущение</span> — мелкий выбор автора плана. «Почему так» ведёт к подробностям ниже.</p>
+<div class="dec-kpis" aria-label="Решения по видам">
+<div><span>Всего решений</span><b>[N]</b></div>
+<div><span>Ваши слова</span><b>[N]</b></div>
+<div><span>Решено без вас</span><b>[N]</b></div>
+<div><span>Допущения</span><b>[N]</b></div>
+</div>
+<div class="dmap">
+<article class="dcard"><div class="top"><span class="n">1</span><span class="mark ok">инженер дословно</span></div>
+<p class="q">[вопрос, который решает карточка]</p>
+<p class="a">[ответ — выбранный путь]</p>
+<p class="ch">[что меняется для инженера]</p>
+<a class="more" href="#d-1">Почему так</a></article>
+
+<article class="dcard"><div class="top"><span class="n">2</span><span class="mark cur">решено без вас</span></div>
+<p class="q">[вопрос, который решает карточка]</p>
+<p class="a">[ответ — выбранный путь]</p>
+<p class="ch">[что меняется для инженера]</p>
+<a class="more" href="#d-2">Почему так</a></article>
+
+<article class="dcard"><div class="top"><span class="n">3</span><span class="mark unchecked">допущение</span></div>
+<p class="q">[вопрос, который решает карточка]</p>
+<p class="a">[ответ — выбранный путь]</p>
+<p class="ch">[что меняется для инженера]</p>
+<a class="more" href="#d-3">Почему так</a></article>
+</div>
+
+<h3>Почему так</h3>
+<div class="ddet" id="d-1"><h3>1. [краткое имя решения]</h3>
+<p>[слова инженера дословно: «…»]</p>
+<p class="src">Источник: [откуда цитата].</p></div>
+<div class="ddet" id="d-2"><h3>2. [краткое имя решения]</h3>
+<p>[причина выбора простыми словами]</p>
+<p class="src">Источник: [файл:строка, документ или решение ведущего]; [проверено или <span class="mark unchecked">не проверено</span>].</p></div>
+<div class="ddet" id="d-3"><h3>3. [краткое имя решения]</h3>
+<p>[причина выбора простыми словами]</p>
+<p class="src">Источник: [файл:строка или документ].</p></div>
+</section>
+
+<!-- 3. How it works: diagrams (inline SVG on the template's classes box, hot, fold, wire, tip) and a table of who reads what. The engineer reads it. Mandatory; at least one diagram. -->
+<section id="how">
+<h2>Как это устроено</h2>
+<figure class="dia">
+<svg viewBox="0 0 960 140" role="img" aria-labelledby="dia1-t">
+<title id="dia1-t">[что показывает схема]</title>
+<defs><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="tip" d="M0 0 L10 5 L0 10 z"/></marker></defs>
+<rect class="box" x="20" y="30" width="260" height="64" rx="8"/>
+<text x="34" y="57">[блок]</text>
+<text class="s" x="34" y="77">[пояснение]</text>
+<rect class="hot" x="360" y="30" width="260" height="64" rx="8"/>
+<text x="374" y="57">[главный блок]</text>
+<text class="s" x="374" y="77">[пояснение]</text>
+<path class="wire" d="M280 62 H356" marker-end="url(#arr)"/>
+</svg>
+<figcaption>[подпись: что видно на схеме; синим отмечено главное]</figcaption>
+</figure>
+
+<div class="table"><table>
+<thead><tr><th>Часть</th><th>Кто читает</th><th>Зачем</th></tr></thead>
+<tbody>
+<tr><td>[часть]</td><td>[кто]</td><td>[зачем]</td></tr>
+</tbody></table></div>
+</section>
+
+<!-- 4. What will be done: the work in plain words, one block per change, no file names. The engineer reads it. Mandatory. -->
+<section id="work">
+<h2>Что будет сделано</h2>
+<div class="blocks">
+<div class="block"><h3>1. [название изменения]</h3><p>[что меняется простыми словами]</p></div>
+</div>
+</section>
+
+<!-- 5. Acceptance: what is seen and checked, with commands. The engineer at the manual check, /do and the Pi stand self-test read the same rows. Mandatory; ends with one line on whether the stand is needed and why. -->
+<section id="acceptance">
+<h2>Как проверим</h2>
+<p class="sub">Команды запускаются в рабочей копии задачи. Пометка показывает, кто и когда проверяет.</p>
+<div class="table"><table>
+<thead><tr><th class="num">№</th><th>Что видно</th><th>Команда или действие</th><th>Ожидаем</th></tr></thead>
+<tbody>
+<tr><td class="num">1</td><td>[что видно — поведение и его повод]</td><td><code>[команда]</code> или [действие]</td><td>[ожидаемый результат]</td></tr>
+</tbody></table></div>
+<p>[Стенд нужен или не нужен — и почему.]</p>
+</section>
+
+<!-- 6. Out of scope: what this task deliberately does not change; keeps /do from widening. Mandatory. -->
+<section id="out-of-scope">
+<h2>Не входит</h2>
+<ul>
+<li>[что задача сознательно не меняет]</li>
+</ul>
+</section>
+
+<!-- 7. Executor details: repositories, cross-repository contract (only with several repositories), steps, execution (only in a plan the Pi flow runs). Read by the executor, the reviewer and /do. Mandatory; collapsed. -->
+<section id="executor">
+<h2>Детали для исполнителя</h2>
+<p class="sub">Справка для исполнителя, ревьюера и <code>/do</code>. Каждый файл, который меняет задача, назван в шагах.</p>
+<details class="ref">
+<summary>Раскрыть: репозитории, шаги, выполнение</summary>
+<div class="body">
+
+<h3>Репозитории</h3>
+<ul><li><code>[организация/репозиторий]</code> — <code>[library | app | backend]</code>: [роль части].</li></ul>
+
+<!-- Only when the task touches several repositories; otherwise delete this heading and its text. -->
+<h3>Договорённость между репозиториями</h3>
+<p>[имена экспортов, формы API, версии — буква в букву]</p>
+
+<h3 id="steps">Шаги</h3>
+<div class="step"><h4>Шаг 1. [название шага] <code>[путь/к/файлу]</code></h4>
+<ul>
+<li>[что меняется: файл, функция, точный идентификатор]</li>
+</ul>
+<p class="chk">Проверка: <code>[команда или тест]</code> → [ожидаемый результат].</p></div>
+
+<!-- Only in a plan the Pi flow runs; for Claude Code keep the heading and write why it is not needed. -->
+<h3 id="execution">Выполнение</h3>
+<p>[шаблон потока и его args, роль на каждый шаг, самопроверка, стенд, выпуск — или: Не нужен, план выполняет Claude Code.]</p>
+</div>
+</details>
+</section>
+
+<!-- 8. File map: every file created, changed or deleted, as reference. Everyone reads it. Mandatory; collapsed; always last before the requests. -->
+<section id="files">
+<h2>Карта файлов</h2>
+<details class="ref">
+<summary>Раскрыть: [N] новых, [N] изменённых, [N] удалённых</summary>
+<div class="body">
+<div class="table"><table>
+<thead><tr><th>Файл</th><th>Что</th><th>Зачем</th></tr></thead>
+<tbody>
+<tr><td><code>[путь/к/файлу]</code></td><td>[новый | изменён | удалён]</td><td>[зачем]</td></tr>
+</tbody></table></div>
+</div>
+</details>
+</section>
+
+<!-- 9. Requests to the engineer: the three-line form of Brandprint per request; if there are none, one word: нет. The engineer reads it. Mandatory. -->
+<section id="requests">
+<h2>Просьбы к инженеру</h2>
+<p class="sub">[если просьб нет — одно слово: нет]</p>
+<div class="code"><pre><code>1. [Подтверди / Выбери / Пришли]: [что нужно от инженера].
+   Сейчас: [что известно и от чего зависит].
+   Ответ:</code></pre></div>
+</section>
+
+<footer>План [КЛЮЧ], версия [N] · [ГГГГ-ММ-ДД ЧЧ:ММ] UTC</footer>
+</main>
+</body>
+</html>
