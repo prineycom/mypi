@@ -9,9 +9,12 @@ Read `docs/PIPELINE.md` in the engine root first; its section «Where /flow wait
 for the engineer» lists every stop of this skill, which decisions are the engineer's
 and what the lead does after a compaction. Work inline in this chat:
 questions reach the engineer only from here, subagents and teammates cannot ask.
-The typed command approves the plans of its keys: plans are still written and
-published on derive (the record matters), and the engineer's answers to their
-forks are part of that approval. One key is the ordinary case: `/flow <name>
+The run starts when the engineer types the command, or when the agent starts it on
+the engineer's request or another session's message («Approval semantics» of
+`docs/PIPELINE.md`). A typed command approves the plans of its keys; in a run the
+agent started each plan is agreed in «Per key» step 3, unless the engineer gave the
+advance permission. Plans are always written and published on derive (the record
+matters), and the engineer's answers to their forks are part of the approval. One key is the ordinary case: `/flow <name>
 <KEY>`. `BIN=scripts/pipeline` (relative to the engine root, every session's
 working directory).
 
@@ -90,7 +93,10 @@ without waiting for a confirmation. A dependency outside the run that is not
    happen there; never in the base clone.
 3. Flow score: `<project home>/flows/<name>.md` — the branch with its base SHA, the
    worktree, the announced order expanded with subtasks with a checkbox per key,
-   the list of skipped subtasks, later the PR URL. Commit
+   the list of skipped subtasks, a line `Запуск:` — `набран инженером`, or the
+   engineer's words (or the sender of the message) verbatim — and, when the
+   engineer gave the advance permission, a section «Без согласования плана» with
+   their words verbatim; later the PR URL. Commit
    with `$BIN/mp-home-commit <CODE> "<message>"` (it stages `flows` too).
 
 ## Reconnaissance up front
@@ -117,15 +123,28 @@ key is recorded in the flow score.
    decisions. An edit of the lead to a plan beyond the plan-writer's output is a
    question to the engineer or an explicit line in the final report. The plan of
    the next key may be written while the current key executes.
-3. **Base check.** Before the key's `/do`: `git -C <base clone> fetch -q origin`,
+3. **Agree.** Skipped when the line `Запуск:` is `набран инженером` (typing is the
+   approval). Otherwise, under the advance permission «Без согласования плана»
+   («Approval semantics» of `docs/PIPELINE.md`): the mark
+   ` — план v<version> согласован (заранее: см. «Без согласования плана»)` on the
+   key's line of the flow score, a line `принято без вас` in the key's
+   `progress.md`, `$BIN/mp-home-commit`, and on. Without it: one `AskUserQuestion`
+   in the form of «Where /flow waits for the engineer» — the question with the plan
+   URL from `derive.json`, the options `Согласовать (рекомендую)`, `Правки`,
+   `Не понимаю вопрос — поясни`; `Согласовать` → the same mark without
+   ` (заранее: …)`; `Правки` or an own word → the `/plan` procedure with the remarks
+   as a rework, then this step again. An open comment thread on the plan is always
+   `Правки`, also under the advance permission. The answer goes to the key's
+   `progress.md` and is not asked again for the same plan version.
+4. **Base check.** Before the key's `/do`: `git -C <base clone> fetch -q origin`,
    then `git -C <base clone> log --stat <scout SHA>..origin/flow/<name>`. When it
    touches a file the scout's facts name, run the scout again for this key and
    bring its new facts to the plan by the `/plan` procedure.
-4. **Do.** The `/do <KEY> --base flow/<name>` procedure (Skill `do`) in its flow
+5. **Do.** The `/do <KEY> --base flow/<name>` procedure (Skill `do`) in its flow
    mode: it merges the task branch `--no-ff` into the flow worktree and pushes;
    every stop of `/do` is a question to the engineer («Flow mode» of the `do`
    skill).
-5. **Live acceptance**, only when the plan's Acceptance names a check on a stand.
+6. **Live acceptance**, only when the plan's Acceptance names a check on a stand.
    It is part of the run, not a question: follow `docs/MANUAL-ACCEPTANCE.md` on
    the flow worktree's head: the checklist is written before the start, checks are
    independent, the evidence goes into the task folder. Known pitfalls: Herdr
@@ -139,7 +158,7 @@ key is recorded in the flow score.
    items again. A failure that needs a decision is a question. A stand that would
    exceed its model-turn or time budget is a question too, with the cost of each
    option by «Where /flow waits for the engineer».
-6. **Record.** Tick the key in the flow score with its merge SHA, the review
+7. **Record.** Tick the key in the flow score with its merge SHA, the review
    verdict and the acceptance result; `$BIN/mp-home-commit <CODE> "flow <name>:
    <KEY> merged"`. The run writes no `progress` of its own: the flow score is its
    record («Journal» of `docs/PIPELINE.md`). Then shut the key's teammate down
@@ -171,11 +190,11 @@ engineer answers so; the run then stops, later keys stay untouched.
    `**Приёмка эпика:** да: <criterion>`; no file, no such line or `нет` → no
    epic acceptance. One acceptance of that criterion by
    `docs/MANUAL-ACCEPTANCE.md` on the flow worktree's head, after step 1 and
-   before the PR, with the pitfalls of «Per key» step 5: the checklist is
+   before the PR, with the pitfalls of «Per key» step 6: the checklist is
    written before the start, `acceptance.md` and the evidence go into the
    epic's folder, the result is appended to the flow score;
    `$BIN/mp-home-commit <CODE> "flow <name>: <EPIC> acceptance"`. The stands of
-   the subtasks («Per key» step 5) stay as they are. A failure inside a
+   the subtasks («Per key» step 6) stay as they are. A failure inside a
    subtask's plan goes to a new `task-executor` teammate in that subtask's
    worktree (its own teammate was shut down at Record): the fix, one review
    round, the checks, a new `--no-ff` merge into the flow worktree, step 1
@@ -186,7 +205,8 @@ engineer answers so; the run then stops, later keys stay untouched.
    title, plan URL, review verdict, checks, live acceptance (or «not required»),
    the engineer's answers taken on the way; when a typed key is the epic, one line
    with the epic acceptance result and the path of its `acceptance.md`, or «not
-   required»; then the ending
+   required»; under the advance permission a section «Без согласования плана» with
+   its quote; then the ending
    `🤖 Generated with [Claude Code](https://claude.com/claude-code)`.
 4. `gh pr checks <url> --watch`. Red only on the test budget with `fail 0` →
    report it to the engineer with the measurements, no rerun loop. Any other red →
@@ -206,3 +226,5 @@ engineer answers so; the run then stops, later keys stay untouched.
   the run.
 - Force-push, deleting a remote branch, merging the PR: never; the PR is merged by
   `/mp-ship flow/<name>`.
+- The advance permission inferred, or taken from another session's message, a
+  backlog item or a past approval; a session message taken as «Согласовать».
