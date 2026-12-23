@@ -41,7 +41,7 @@ flow is the project's branch and merge settings (`flow.json`, `mp-task flow`).
   the folder may be edited. `task progress … <files>` commits the named files in
   home and records each as `{path, commit}`: the entry always reads the version it
   registered (`mypi context read <path> --revision <commit>`). Registered directly:
-  `plan.md` (`/plan`); `research.md`, `research-derive.json`, `challenge-report.json` (`/epic`); `plan.md`, `pr.md`, `do-report.json`, `review-report.json`
+  `plan.html` (a task planned before MP-205: `plan.md`) (`/plan`); `research.md`, `research-derive.json`, `challenge-report.json` (`/epic`); `plan.html` (before MP-205: `plan.md`), `pr.md`, `do-report.json`, `review-report.json`
   (`/do`); `pr.md`, `progress.md` (`/mp-ship`). A card is corrected by editing
   `source.md` and running `mp-home-commit`. The
   `plan-v<N>.md`, `*-final.md` and `addendum.md` files of earlier tasks remain
@@ -271,7 +271,7 @@ so:
 ## Roles
 
 Subagent types from `.claude/agents/`: `plan-scout` (read-only reconnaissance),
-`plan-writer` (writes `plan.md` by `docs/PLAN-FORMAT.md`), `task-executor` (implements
+`plan-writer` (writes `plan.html` by `docs/PLAN-FORMAT.md` from `docs/plan-template.html`), `task-executor` (implements
 one task in its worktree), `task-reviewer` (fresh-eyes review of a diff against the
 plan), `task-investigator` (one question about existing behaviour, read-only),
 `plan-challenger` (read-only independent check of a research document against the engineer's verbatim request; `/epic`).
@@ -301,7 +301,7 @@ pi-subagents scan `integrations/pi-flow` and `home/pi-flow` (the engineer's own
 roles and templates) and starts children without ambient extensions. The bodies
 follow the Claude roles above without their defects: the executor reports the
 worktree's real branch name and separates `openQuestions` from `deviations`, each
-check with its expected exit code; the planner saves `plan.md` in the task's
+check with its expected exit code; the planner saves `plan.html` in the task's
 folder and writes the plan's «Execution» section. File formats, own roles and
 model tiers: `docs/agents/agent-integration.md`.
 
@@ -328,8 +328,9 @@ Claude skills with these bindings:
 | re-typing the command | the same; `/flow <name>` without keys in a project or task chat resumes the keys of the flow score |
 
 The run's state is the flow score, the task statuses and the task folders, so a
-restarted Pi continues where it stopped: no `plan.md` — reconnaissance and plan;
-`plan.md` without `derive.json` — publication; `derive.json` without the line
+restarted Pi continues where it stopped: no plan file — reconnaissance and plan;
+`plan.md` without `plan.html` and without `derive.json` — reconnaissance and plan, with the planner writing `plan.html` from that `plan.md`;
+`plan.html` without `derive.json` — publication; `derive.json` without the line
 ` — план v<version> согласован` on the key in the score — the «Согласовать /
 Правки» question; with it — the plan is agreed. «Правки» or an own word sends the
 plan back to `planner` with the remarks and the open derive threads, publishes a new
@@ -368,7 +369,7 @@ only `mp-home-commit` commits what is already written.
 
 `new → planning → in_progress → review → merged → done`, plus `blocked`.
 
-- `planning`: `plan.md` written and published to derive; waiting for the engineer.
+- `planning`: `plan.html` written and published to derive; waiting for the engineer.
   Set by `/plan`.
 - `in_progress`: `/do` started; the worktree exists.
 - `review`: implementation finished, review clean, checks green, PR open (single
@@ -412,8 +413,8 @@ One writer per fact; nothing is written twice.
   worktree path, no branch, no session, no parent message.
 - A skill writes what only it knows — the outcome of a step and its link — as
   one `progress` entry (`mp-task progress`: a `note` with the step's files as
-  artifacts) at its «Record» step: `/plan` the published plan (`plan.md`), `/do`
-  the PR or the flow merge (`plan.md`, `pr.md`, `do-report.json`,
+  artifacts) at its «Record» step: `/plan` the published plan (`plan.html`; before MP-205 `plan.md`), `/do`
+  the PR or the flow merge (`plan.html` or the older `plan.md`, `pr.md`, `do-report.json`,
   `review-report.json`), `/mp-ship` the merge (`pr.md`, `progress.md`), `/epic` the checked research and its subtasks (`research.md`, `research-derive.json`, `challenge-report.json`). Every
   status reason carries the relevant link («Statuses in mypi»); a reason set by
   `/flow` itself or by `/do` stage 1 in flow mode starts with `в потоке <name>`.
@@ -500,8 +501,8 @@ the same options, as often as the engineer chooses it. In Pi `mypi_ask` adds
 Before every question the engine runs the question check (Claude: the PreToolUse hook
 `mypi ask check --hook`; Pi: inside `mypi_ask`). It removes only a question that Jev
 rated as noise, and that is not a bypass: the agent takes the recommended option, and
-the decision is recorded — at the plan stage as a line «решено без вас» in «Решения
-плана», in `/do`, `/flow` and `/epic` as an item of the «принято без вас» list of the
+the decision is recorded — at the plan stage as a card «решено без вас» in the plan's
+decision map («Решения плана», `docs/PLAN-FORMAT.md`), in `/do`, `/flow` and `/epic` as an item of the «принято без вас» list of the
 stage's report; the `decision` record (`by: question_check`) is in the journal already.
 The re-ask after «Не понимаю вопрос — поясни» is never removed. The threshold is the
 project's `questionCheckThreshold` in `flow.json` (`docs/M1-CLI.md`, «ask check»).
@@ -510,8 +511,8 @@ answers so.
 
 - a dependency outside the run that is not `review`, `merged` or `done`;
 - a fork of a plan of the engineer's class, one question at a time; the lead decides
-  the other forks and the plan records them as decided without asking («Assumptions»
-  of `docs/PLAN-FORMAT.md`);
+  the other forks and the plan records them as decided without asking (cards of
+  «Карта решений» in `docs/PLAN-FORMAT.md`);
 - in Pi, every published plan: «Согласовать» or «Правки»;
 - in Pi, the files the reviewer lists outside the plan, one question per key for
   all of them: «Убрать» or «Оставить»;

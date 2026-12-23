@@ -167,8 +167,9 @@ On resume the order of the score stands: print it with the stage of each key
 
 ## Reconnaissance up front
 
+The plan file of a key is `plan.html` in its task folder, else `plan.md` of a task planned before MP-205; «the plan file» below means it.
 The keys that need a plan are those whose task folder (`$BIN/mp-task dir <KEY>`) has
-no `plan.md`. Their scouts run at once, in parallel, in one call:
+no plan file. Their scouts run at once, in parallel, in one call:
 
 `subagent({ workflow: "integrations/pi-flow/investigate.js", args: { items: [{ key: "<key in lower case>", agent: "scout", task: "<scout task>" }, …] } })`
 
@@ -197,10 +198,12 @@ Strictly one key at a time. For each key:
    - the line's last mark is ` — замечания` → the rework of step 6 («With remarks»)
      with the remarks of the last `замечания приёмки` lines of the key's
      `progress.md`;
-   - no `plan.md` → step 3 with the key's scout answer; when this run has none,
+   - no plan file → step 3 with the key's scout answer; when this run has none,
      run `subagent({ agent: "scout", task })` for the key first, as in
      «Reconnaissance up front»;
-   - `plan.md` without `derive.json` → step 5;
+   - `plan.md` without `plan.html` and without `derive.json` → step 3 as for no plan
+     file, and the planner's task in step 4 also carries the path of that `plan.md`: the planner writes `plan.html` from it;
+   - `plan.html` without `derive.json` → step 5;
    - `derive.json`, and the key's line in the score has no ` — план v<version>
      согласован` with the version of `derive.json` → step 6;
    - that mark is there → «Execution of the key».
@@ -226,23 +229,27 @@ Strictly one key at a time. For each key:
    others itself; then the planner runs again with every answer added. Read the plan: an open question left in it, or no «Execution» section, is
    a defect — send it back once with the decisions it missed; still defective → one
    `mypi_ask` with the defect, options `Остановить`, `Опубликовать как есть`. Never
-   edit `plan.md` yourself.
+   edit the plan file yourself.
 5. **Publish** (fresh plan and rework alike):
    1. `await tools.mcp__derive__stage({ target: "doc" })`; on rework pass `short_id`
       from `derive.json` (a new version of the same artifact).
-   2. Upload through bash: `curl -sS -F file=@<task folder>/plan.md -F title="<KEY> —
+   2. Upload through bash: `curl -sS -F file=@<task folder>/plan.html -F title="<KEY> —
       план: <task title>" -F message="<what changed>" <upload_url>`; `message` only
       on rework, naming what changed for each remark. Take `short_id`, `url` and the
       version number from the answer.
-   3. Fresh plan: `tools.mcp__derive__organize({ short_ids: [<short_id>], set:
+   3. `await tools.mcp__derive__read({ short_id, render: "full" })`: a diagram or the
+      decision map that did not render → once back to the planner with what is
+      broken, then upload again as the next version of the same `short_id`; still
+      broken → name it in the report.
+   4. Fresh plan: `tools.mcp__derive__organize({ short_ids: [<short_id>], set:
       ["<slug>", "<CODE>", "plan"] })` (`<slug>` is the project slug).
-   4. Rework: resolve every thread of the remarks with `tools.mcp__derive__comment({
+   5. Rework: resolve every thread of the remarks with `tools.mcp__derive__comment({
       short_id, reply_to: <thread id>, set_state: "resolved", body: "<one line: what
       changed in the plan>" })`.
-   5. Write `derive.json` `{"short_id","url","version","published_at"}` in the task
+   6. Write `derive.json` `{"short_id","url","version","published_at"}` in the task
       folder.
-   6. Record by «Journal» of `docs/PIPELINE.md`:
-      `$BIN/mp-task progress <KEY> "План v<version> опубликован: <url>" plan.md`;
+   7. Record by «Journal» of `docs/PIPELINE.md`:
+      `$BIN/mp-task progress <KEY> "План v<version> опубликован: <url>" plan.html`;
       fresh: `$BIN/mp-task status <KEY> planning "план опубликован, ждёт
       согласования: <url>"`; rework: `$BIN/mp-task status <KEY> planning "план
       v<version> переработан: <что изменилось>; ждёт согласования: <url>"`;
@@ -259,8 +266,8 @@ Strictly one key at a time. For each key:
      thread say «открытых замечаний в derive нет» and ask step 6 again.
    - Own word (`custom: true`) → the remarks are that text and the open threads.
    With remarks: `subagent({ agent: "planner", task })` with the key, the task folder,
-   the flow worktree, the path of the current `plan.md` and every remark verbatim —
-   the planner revises `plan.md` in place so that each remark is addressed and keeps
+   the flow worktree, the path of the current plan file and every remark verbatim —
+   the planner writes `plan.html` so that each remark is addressed and keeps
    the rest; then step 5 as rework (resolving exactly those threads) and step 6
    again.
 
@@ -283,9 +290,9 @@ memory or made up.
    of the last ` — разведка <SHA>` or ` — смержено <SHA>` mark of the key's line,
    whichever comes later: for a key back from «Замечания» that is its own last flow
    merge, so only the changes of other keys count (no such mark — skip the check
-   and name that in the final report). When the log touches a file `plan.md` names: run
+   and name that in the final report). When the log touches a file the plan file names: run
    `subagent({ agent: "scout", task })` for the key with that log in its task, then
-   the planner revises `plan.md` with the new facts as one remark («база потока
+   the planner revises `plan.html` with the new facts as one remark («база потока
    изменилась: <files>»), step 5 of «Per key» as rework and step 6; after
    «Согласовать» append ` — разведка <new SHA>` to the line and come back here.
 2. **Worktree.** `$BIN/mp-worktree <KEY> --base flow/<name>` prints `worktree`,
@@ -300,7 +307,7 @@ memory or made up.
    when that path is missing.
 3. **Run** by the plan's «Execution»:
    - `standard.js`: `subagent({ workflow: "<template path>", args: { key: "<KEY>",
-     plan: "<task folder>/plan.md", worktree: "<worktree>", taskDir: "<task
+     plan: "<task folder>/<the plan file>", worktree: "<worktree>", taskDir: "<task
      folder>", base: "<base_ref>", executor: "<the plan's role>", reviewer: "<the
      plan's reviewer role, else reviewer>" } })`;
    - `parallel.js`: `args: { parts: [{ key: "<part>", agent: "<the part's role>",
@@ -338,7 +345,7 @@ memory or made up.
       без вас». The answers go to the executor by resume, then one review round.
    3. `outsidePlan` not empty → `git -C <worktree> diff --name-only
       <base>..<head>`: a listed file that is in this diff and whose path
-      `plan.md` does not name is outside the plan, a lockfile too; files already
+      the plan file does not name is outside the plan, a lockfile too; files already
       answered for this key are not asked again; none left — go on as if the list
       were empty. Otherwise one `mypi_ask` for all of them: question `<KEY>:
       файлы вне плана: <files>. Убрать — исполнитель вернёт их к базе, затем ещё
@@ -371,7 +378,7 @@ memory or made up.
 6. **Checks**, by you only, in the worktree. Parts first: `git -C <worktree> merge
    --no-ff <branch>--<part> -m "Merge part <part> of <KEY>"` in the plan's order; a
    conflict → `git -C <worktree> merge --abort` and a key stop question with the
-   literal output. When `plan.md` names a lockfile, first the project's install
+   literal output. When the plan file names a lockfile, first the project's install
    (MP: `mise exec -- pnpm install --frozen-lockfile`). Then the project's checks by
    «Checks» of `docs/PIPELINE.md` (MP: `mise exec -- pnpm build`, then `mise exec
    -- pnpm verify`; one verify on the machine; on `Unit mypi-tests already exists`
@@ -390,7 +397,7 @@ memory or made up.
    branch, the plan URL, the checks with their exit codes and the tail, the review
    rounds with what each fixed, open advice, the executor's `deviations`, the
    engineer's answers, the section «Принято без вас». Record by «Journal» of `docs/PIPELINE.md`:
-   `$BIN/mp-task progress <KEY> "Реализовано, ревью чистое, проверки зелёные: <flow merge SHA>" plan.md pr.md do-report.json review-report.json`;
+   `$BIN/mp-task progress <KEY> "Реализовано, ревью чистое, проверки зелёные: <flow merge SHA>" <the plan file> pr.md do-report.json review-report.json`;
    `$BIN/mp-task status <KEY> review "в потоке <name>, слито <flow merge SHA>"`;
    `$BIN/mp-home-commit <KEY> "<KEY>: merged into flow/<name>"`.
 8. **Self-test**, after the push of step 7 (`git -C <flow worktree> status -sb`
@@ -618,6 +625,6 @@ stay untouched.
   nothing else is.
 - Merging the PR other than in «Ship» after «Одобрить»; force-push; deleting a
   remote branch; `git worktree remove --force` or `git branch -D`; an edit of
-  `plan.md` by the lead; a write in a key's worktree by the lead other than the
+  the plan file by the lead; a write in a key's worktree by the lead other than the
   merges, the install and the checks of this skill.
 - Setting `done`: it stays the engineer's word.

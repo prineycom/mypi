@@ -96,7 +96,7 @@ without waiting for a confirmation. A dependency outside the run that is not
 ## Reconnaissance up front
 
 The `plan-scout` runs of every key that still needs a plan (the task folder has no
-`plan.md` with `derive.json`, or its plan has open threads) may start at once, in
+`plan.html` (older task: `plan.md`) with `derive.json`, or its plan has open threads) may start at once, in
 parallel, as step 3 of the `/plan` procedure. Note per key the SHA of
 `origin/flow/<name>` when its scout ran. Questions and plans still go one key at a
 time.
@@ -109,7 +109,7 @@ key is recorded in the flow score.
 1. Skip if already `review` with `pr.md` naming this flow, or if the key is the
    epic («Subtasks»).
 2. **Plan.** The `/plan <KEY>` procedure (Skill `plan`), unless the task folder
-   already has `plan.md` and `derive.json` with no open threads. Its forks of the
+   already has `plan.html` (older task: `plan.md`) with `derive.json` with no open threads. Its forks of the
    engineer's class («Where /flow waits for the engineer», read against
    `home/vision.md`) go to the engineer one at a time through `AskUserQuestion`, the
    recommendation first; no answer — no next step; the lead decides the others as

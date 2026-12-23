@@ -51,7 +51,9 @@ the status.
    is a remark; quote it verbatim into the brief for the scout and the writer, and
    collect the thread ids to resolve them with `comment` in step 6. No open threads and a
    plan already published → say the plan stands and stop, unless the engineer
-   typed a remark after the key — then that remark is the brief.
+   typed a remark after the key — then that remark is the brief. On rework the
+   writer rewrites `plan.html`; a task with only `plan.md` (planned before MP-205)
+   gets a `plan.html` written from that `plan.md` and the remarks.
 
 3. **Reconnaissance.** `$BIN/mp-task project <KEY>` gives `project`, `checkoutPath`
    and `home`; when `checkoutPath` is `null`, say the project has no registered
@@ -84,34 +86,39 @@ the status.
    the plan's Acceptance section as executable checks; when the project's
    instructions name no checks, the Acceptance section names concrete check commands
    that run in the worktree. It writes
-   `<task folder>/plan.md` by `docs/PLAN-FORMAT.md` and returns the path.
-   Read the plan: an open question left in it is a defect — send it back once
-   with the decisions it missed. The plan's first lines must name the key, the
-   title and the general plan's URL when the card links one; otherwise a line saying
-   there is no general plan.
+   `<task folder>/plan.html` by `docs/PLAN-FORMAT.md` from `docs/plan-template.html`
+   and returns the path. Read the plan: an open question left in it, or a missing
+   «Карта решений» or «Детали для исполнителя», is a defect — send it back once
+   with what it missed. The page's header must name the key, the title and the
+   general plan's URL when the card links one; otherwise «Общего плана нет».
 
 6. **Publish.** One path for a fresh plan and a rework:
    1. Derive `stage` with `target: "doc"`; on rework pass `short_id` from
       `derive.json` (a new version of the same artifact), for a fresh plan pass
       no `short_id`.
    2. Upload to the `upload_url` from the `stage` answer:
-      `curl -sS -F file=@<task folder>/plan.md -F title="<KEY> — план: <task title>" -F message="<what changed>" <upload_url>`.
+      `curl -sS -F file=@<task folder>/plan.html -F title="<KEY> — план: <task title>" -F message="<what changed>" <upload_url>`.
       `message` only on rework; it names what changed for each remark. Take
       `short_id`, `url` and the version number from the upload answer.
-   3. Fresh plan: `organize` with `short_ids: [<short_id>]`,
+   3. Right after the upload, `read` with that `short_id` and `render: "full"`, as
+      step 5 of `.claude/skills/epic/SKILL.md`: a diagram or the decision map that
+      did not render → back to `plan-writer` once with what is broken, then upload
+      again as the next version of the same `short_id`; still broken → name it in
+      the report.
+   4. Fresh plan: `organize` with `short_ids: [<short_id>]`,
       `set: ["<slug>", "<CODE>", "plan"]` (`<slug>` is the project slug from
       `project`, `mypi` for MP), plus `"v2"` only when the card links `b7wieok9`.
-   4. Rework: resolve every open thread from step 2 with `comment`: `short_id`,
+   5. Rework: resolve every open thread from step 2 with `comment`: `short_id`,
       `reply_to: <thread id>`, `set_state: "resolved"` and a one-line `body`
       saying what changed in the plan in answer to that remark.
-   5. Write `derive.json` `{"short_id","url","version","published_at"}` in the
+   6. Write `derive.json` `{"short_id","url","version","published_at"}` in the
       task folder; `version` is the version number from the upload answer.
-   6. `derived_from` is not used: the link to the general plan is the URL in the
-      plan's first lines (step 5). An inline `publish` with `content` is not used
+   7. `derived_from` is not used: the link to the general plan is the URL in the
+      page's header (step 5). An inline `publish` with `content` is not used
       for the plan.
 
 7. **Record** (by «Journal» of `docs/PIPELINE.md`).
-   1. `$BIN/mp-task progress <KEY> "План v<version> опубликован: <url>" plan.md`.
+   1. `$BIN/mp-task progress <KEY> "План v<version> опубликован: <url>" plan.html`.
       `<version>` from `derive.json`.
    2. Fresh plan:
       `$BIN/mp-task status <KEY> planning "план опубликован, ждёт согласования: <url>"`.

@@ -5,7 +5,7 @@
  * A round whose reviewer lists files outside the plan ends the run before a fix; the lead asks the engineer.
  * Parameters:
  *   args.key      — task key, e.g. "MP-116"
- *   args.plan     — absolute path of the task's plan.md
+ *   args.plan     — absolute path of the task's plan.html (a task planned before MP-205: plan.md)
  *   args.worktree — absolute path of the task's worktree
  *   args.taskDir  — absolute path of the task's folder in mypi home
  *   args.base     — the branch the worktree was created from

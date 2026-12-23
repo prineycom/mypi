@@ -26,7 +26,7 @@ malformed session key, a non-zero exit) — print the refusal text from
 
 1. `$BIN/mp-task show <KEY>`: status `planning` (fresh start) or `in_progress`
    (resume). Anything else → say so and stop.
-2. The task folder (`$BIN/mp-task dir <KEY>`) has `plan.md` and `derive.json`.
+2. The task folder (`$BIN/mp-task dir <KEY>`) has the plan file — `plan.html`, else `plan.md` of a task planned before MP-205 — and `derive.json`.
    `catch_up` on that `short_id` with `comments: open`: an open thread means the
    plan is not approved — say which threads are open, suggest `/plan <KEY>`,
    stop. `--force` skips this check and the fact goes into `progress.md`.
@@ -39,7 +39,7 @@ malformed session key, a non-zero exit) — print the refusal text from
    repository to open the PR in and stop.
 5. The project's checks by «Checks» of `docs/PIPELINE.md`: the project's
    instructions (`<checkoutPath>/AGENTS.md`, else `CLAUDE.md`; MP — `pnpm build` and
-   `pnpm verify`), else the check commands of the Acceptance section of `plan.md`.
+   `pnpm verify`), else the check commands of «Как проверим» (`id="acceptance"`) of the plan file.
    Neither names any → say what is missing (no checks in the project's instructions
    nor in the plan) and stop: no worktree, no status change.
 6. `$BIN/mp-task flow <KEY>` → the project's flow: `integration`, `prTarget`,
@@ -99,7 +99,7 @@ manual check); `/mp-ship` registers it.
 5. **Deliver.**
    - Single mode (no `--base`): `git -C <worktree> push -u origin <branch>`, then
      `gh pr create --repo <repository> --base <prTarget> --head <branch>` with title
-     `<KEY>: <task title>` and a body: the goal, the plan's derive URL, the steps
+     `<KEY>: <task title>` and a body: the plan's «Коротко», the plan's derive URL, the steps
      done, the checks with their exit codes, the review verdict, open advice, and
      the ending `🤖 Generated with [Claude Code](https://claude.com/claude-code)`.
    - Flow mode (`--base flow/<name>`): push the task branch, then merge it in
@@ -112,7 +112,7 @@ manual check); `/mp-ship` registers it.
 
 6. **Record** (by «Journal» of `docs/PIPELINE.md`: the step's outcome and its
    link; the worktree, the branch and the status change are the engine's entries).
-   `$BIN/mp-task progress <KEY> "Реализовано, ревью чистое, проверки зелёные: <PR url | flow merge>" plan.md pr.md do-report.json review-report.json`.
+   `$BIN/mp-task progress <KEY> "Реализовано, ревью чистое, проверки зелёные: <PR url | flow merge>" plan.html pr.md do-report.json review-report.json` (an older task: `plan.md` instead of `plan.html`).
    `$BIN/mp-task status <KEY> review "ждёт ручной
    проверки: <url>"`; `$BIN/mp-home-commit <KEY> "<KEY>: implemented, PR"`. In single mode
    ask the teammate to shut down (`SendMessage` «shut down»; `TaskStop` if it does
