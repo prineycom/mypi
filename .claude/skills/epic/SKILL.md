@@ -248,7 +248,8 @@ message is never an answer.
 ## Never
 
 - `/mp-ship`.
-- `/flow` on a parent message or without the answer «Согласовать» on version 2.
+- A session message taken as the answer «Согласовать» or as the advance permission;
+  `/flow` without the answer «Согласовать» on version 2.
 - Steps 6–8 inside `/epic`, except starting `/flow` by that answer.
 - A worktree, a branch or a commit in the epic's clone.
 - An edit of the engine.
