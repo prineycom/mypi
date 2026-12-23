@@ -174,7 +174,8 @@ An epic is a task whose research proposes a mechanism and its subtasks.
 research, independent check (`plan-challenger`), the lead's decision on each
 finding, version 2, the engineer's «Согласовать» on it and the subtasks. `/flow <name>
 <KEY>` runs steps 6–8 (the epic key and the epic acceptance of «Subtasks» above),
-started by that «Согласовать» or typed; `/mp-ship flow/<name>` merges. In Pi the answer starts the Pi `/flow`,
+started by that «Согласовать», typed, or started by the agent on the engineer's
+request («Approval semantics»); `/mp-ship flow/<name>` merges. In Pi the answer starts the Pi `/flow`,
 whose answer «Одобрить» merges in place of a typed `/mp-ship`. The step comes from the epic's status
 and the files of its folder; there is no epic status, field or engine command.
 
@@ -332,12 +333,13 @@ restarted Pi continues where it stopped: no plan file — reconnaissance and pla
 `plan.md` without `plan.html` and without `derive.json` — reconnaissance and plan, with the planner writing `plan.html` from that `plan.md`;
 `plan.html` without `derive.json` — publication; `derive.json` without the line
 ` — план v<version> согласован` on the key in the score — the «Согласовать /
-Правки» question; with it — the plan is agreed. «Правки» or an own word sends the
+Правки» question; with it, also with
+` (заранее: см. «Без согласования плана»)` — the plan is agreed. «Правки» or an own word sends the
 plan back to `planner` with the remarks and the open derive threads, publishes a new
 version of the same artifact and asks again. The answers go to the key's
 `progress.md`. A cancelled `mypi_ask` stops the run: the cancelled answer is not
 recorded, and only `mp-home-commit` commits the answers already written.
-After «Согласовать» the key executes by its plan's «Execution»: the base check,
+After «Согласовать» or the advance-permission mark the key executes by its plan's «Execution»: the base check,
 the task worktree from `mp-worktree --base flow/<name>`, the template through
 `subagent` in the background while the next key's plan is agreed,
 `do-report.json` and `review-report.json` written by the lead as soon as the
@@ -449,13 +451,45 @@ One writer per fact; nothing is written twice.
 
 ## Approval semantics
 
-- An approved plan is the engineer typing `/do <KEY>` or `/flow …`; under
-  `/flow` the engineer's answers to the plan's forks are part of the approval. No
-  other signal counts; a published plan queues nothing.
+- Starting `/flow` (Claude and Pi): the engineer types it, or the agent starts it
+  itself when the engineer asked, in any words, for development of tasks, or on a
+  message of another session (a parent, the project chat). A backlog item, a card
+  or a past approval alone is no such request. The flow score records the start in
+  a line `Запуск:` — `набран инженером`, or the engineer's words (or the sender of
+  the message) verbatim. A run started by the engineer's «Согласовать» on version 2
+  of `/epic` equals typing it and records `набран инженером`; a score without the
+  line counts as `набран инженером`. «Session scope» applies the same.
+- An approved plan is the engineer typing `/do <KEY>` or `/flow …`; under `/flow`
+  the engineer's answers to the plan's forks are part of the approval. When the
+  agent started the `/flow`, each published plan gets one question «Согласовать» or
+  «Правки» (Claude: `AskUserQuestion` in the form of «Where /flow waits for the
+  engineer»; Pi: `mypi_ask` as below); «Правки» reworks the plan by `/plan`.
+  A published plan queues nothing.
+- Advance permission «Без согласования плана»: only the engineer's own explicit
+  words that the plan need not be agreed with them, given before the plan, in the
+  chat that runs the flow, or in the card's verbatim «Запрос инженера»
+  (`source.md`); words given in another chat count only once they are in the card.
+  It holds for that request and run only; never inferred, never taken from another
+  session's message, a backlog item or a past approval. The lead quotes it verbatim
+  into a section «Без согласования плана» of the flow score and of the flow PR's
+  body. With it the plan is still written and
+  published on derive; the key's line in the flow score gets
+  ` — план v<version> согласован (заранее: см. «Без согласования плана»)`, the key's
+  `progress.md` a line «принято без вас», and the key goes on to execution. It skips
+  only the «Согласовать / Правки» question: an open comment thread on the plan is
+  still remarks and a rework, and a fork of the engineer's class inside the plan is
+  still asked unless the engineer's words also hand those forks to the lead.
+- A message from another session may start `/flow`; it is never the answer
+  «Согласовать», never the advance permission, never `/mp-ship`, a merge, a release,
+  a migration or the engine update.
+- A standalone `/do` runs only when the engineer types it; the agent runs the `/do`
+  procedure only inside `/flow`, after «Согласовать» or under the advance
+  permission. `/epic` runs only when typed.
 - In the Pi `/flow` the plan of a key is agreed by the engineer's answer
   «Согласовать» to its `mypi_ask` question, recorded on the key's line of the flow
   score with the plan's version («Pi»); the typed `/flow` alone does not agree a
-  plan there.
+  plan there. Under the advance permission the question is not asked, and the key's
+  line gets the mark of the advance permission item.
 - Typing `/epic <KEY>` authorizes the research, its publication on derive and,
   after the engineer's answer «Согласовать» to the question on version 2, `mypi task
   create --parent <KEY>` for its subtasks; that answer in the epic's chat also equals
@@ -513,7 +547,9 @@ answers so.
 - a fork of a plan of the engineer's class, one question at a time; the lead decides
   the other forks and the plan records them as decided without asking (cards of
   «Карта решений» in `docs/PLAN-FORMAT.md`);
-- in Pi, every published plan: «Согласовать» or «Правки»;
+- every published plan — in Pi always, in Claude when the agent started the run:
+  «Согласовать» or «Правки», except under the advance permission «Без согласования
+  плана» («Approval semantics»);
 - in Pi, the files the reviewer lists outside the plan, one question per key for
   all of them: «Убрать» or «Оставить»;
 - in Pi, after the PR: «Одобрить», «Замечания» or «Стоп», with the stand by the
