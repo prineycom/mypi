@@ -6,6 +6,10 @@ match the GitHub releases.
 
 ## [Unreleased]
 
+### Changed
+
+- Plan as a page (MP-205): a plan is now one HTML page `plan.html` in the task folder, made from the template `docs/plan-template.html` — the gist and a decision map at the top, diagrams, the work in plain words and the checks below it, the executor's steps and the file map collapsed at the bottom; `/plan`, `/do`, `/flow`, the plan writer and the Pi planner and flow write, publish and read it, and `/plan` checks the page's render on derive. Tasks planned earlier with `plan.md` keep working. Takes effect after the engine update.
+
 ## [0.13.0] - 2026-12-21
 
 Upgrading from v0.12.0: `git pull --ff-only`, install the locked dependencies and build; schema 18 (migrations 016, 017 and 018), run `mypi db init` once after the update (back up the database first); reload or restart Claude Code and Pi sessions. Then, only by the decision of the database's owner, run `mypi project relativize` once and `mypi project relativize --apply` on the device where the paths were recorded; until then the old absolute paths keep working on their device.
