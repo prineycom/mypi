@@ -339,7 +339,7 @@ plan back to `planner` with the remarks and the open derive threads, publishes a
 version of the same artifact and asks again. The answers go to the key's
 `progress.md`. A cancelled `mypi_ask` stops the run: the cancelled answer is not
 recorded, and only `mp-home-commit` commits the answers already written.
-After «Согласовать» the key executes by its plan's «Execution»: the base check,
+After «Согласовать» or the advance-permission mark the key executes by its plan's «Execution»: the base check,
 the task worktree from `mp-worktree --base flow/<name>`, the template through
 `subagent` in the background while the next key's plan is agreed,
 `do-report.json` and `review-report.json` written by the lead as soon as the
@@ -453,10 +453,12 @@ One writer per fact; nothing is written twice.
 
 - Starting `/flow` (Claude and Pi): the engineer types it, or the agent starts it
   itself when the engineer asked, in any words, for development of tasks, or on a
-  message of another session (a parent, the project chat, `/epic`). A backlog item,
-  a card or a past approval alone is no such request. The flow score records the
-  start in a line `Запуск:` — `набран инженером`, or the engineer's words (or the
-  sender of the message) verbatim. «Session scope» applies the same.
+  message of another session (a parent, the project chat). A backlog item, a card
+  or a past approval alone is no such request. The flow score records the start in
+  a line `Запуск:` — `набран инженером`, or the engineer's words (or the sender of
+  the message) verbatim. A run started by the engineer's «Согласовать» on version 2
+  of `/epic` equals typing it and records `набран инженером`; a score without the
+  line counts as `набран инженером`. «Session scope» applies the same.
 - An approved plan is the engineer typing `/do <KEY>` or `/flow …`; under `/flow`
   the engineer's answers to the plan's forks are part of the approval. When the
   agent started the `/flow`, each published plan gets one question «Согласовать» or
@@ -465,11 +467,12 @@ One writer per fact; nothing is written twice.
   A published plan queues nothing.
 - Advance permission «Без согласования плана»: only the engineer's own explicit
   words that the plan need not be agreed with them, given before the plan, in the
-  chat that runs the flow or the chat that asked for it, or in the card's verbatim
-  «Запрос инженера». It holds for that request and run only; never inferred, never
-  taken from another session's message, a backlog item or a past approval. The lead
-  quotes it verbatim into a section «Без согласования плана» of the flow score and
-  of the `pr.md` of each key it covers. With it the plan is still written and
+  chat that runs the flow, or in the card's verbatim «Запрос инженера»
+  (`source.md`); words given in another chat count only once they are in the card.
+  It holds for that request and run only; never inferred, never taken from another
+  session's message, a backlog item or a past approval. The lead quotes it verbatim
+  into a section «Без согласования плана» of the flow score and of the flow PR's
+  body. With it the plan is still written and
   published on derive; the key's line in the flow score gets
   ` — план v<version> согласован (заранее: см. «Без согласования плана»)`, the key's
   `progress.md` a line «принято без вас», and the key goes on to execution. It skips

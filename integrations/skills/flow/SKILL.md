@@ -169,8 +169,10 @@ On resume the order of the score stands: print it with the stage of each key
    ```
 
    «Answers» holds the answers that belong to no key (a cycle of the order).
-   «Без согласования плана» is written only when the engineer gave the advance
-   permission («Approval semantics» of `docs/PIPELINE.md`).
+   `Запуск:` is `набран инженером` also for a run started by the engineer's
+   «Согласовать» on version 2 of `/epic`. «Без согласования плана» is written only
+   when the engineer gave the advance permission — their words in this chat or the
+   card's verbatim «Запрос инженера» («Approval semantics» of `docs/PIPELINE.md`).
    Commit with `$BIN/mp-home-commit <CODE> "flow <name>: start"` (it stages `flows`
    too).
 
@@ -269,8 +271,9 @@ Strictly one key at a time. For each key:
    ` — план v<version> согласован (заранее: см. «Без согласования плана»)` to the
    key's line in the score, a line `принято без вас` to the key's `progress.md`,
    `$BIN/mp-home-commit <CODE> "flow <name>: <KEY> plan v<version> agreed in
-   advance"`; go to «Execution of the key» without `mypi_ask`. With an open thread
-   the question is asked as below. One `mypi_ask`: question `<KEY>: план
+   advance"`; go to «Execution of the key» without `mypi_ask`. Under the advance
+   permission with an open thread: the remarks are the open threads, each quoted
+   verbatim, and the rework below runs without `mypi_ask`. Otherwise one `mypi_ask`: question `<KEY>: план
    v<version> опубликован: <url>.` with the open threads quoted (or «Открытых
    замечаний в derive нет.»); options `Согласовать`, `Правки` — `Правки` first when
    a thread is open.
@@ -475,7 +478,8 @@ report.
    one key; the title lists every key of the run except the epic, in the order of
    the score (`Flow fx: FX-2, FX-3`), never the epic's key alone; the body
    listing per key the title, the plan URL, the review verdict, the checks, the
-   self-test (or «not required») and the engineer's answers; one line for the epic
+   self-test (or «not required») and the engineer's answers; under the advance
+   permission a section «Без согласования плана» with its quote; one line for the epic
    acceptance (result and the path of `acceptance.md`, or «not required») when a
    typed key is the epic; the last line `Release after approval: <release>` or
    `Release: none — merge only`. No attribution line.

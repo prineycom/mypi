@@ -94,7 +94,9 @@ without waiting for a confirmation. A dependency outside the run that is not
 3. Flow score: `<project home>/flows/<name>.md` — the branch with its base SHA, the
    worktree, the announced order expanded with subtasks with a checkbox per key,
    the list of skipped subtasks, a line `Запуск:` — `набран инженером`, or the
-   engineer's words (or the sender of the message) verbatim — and, when the
+   engineer's words (or the sender of the message) verbatim; a run started by the
+   engineer's «Согласовать» on version 2 of `/epic` records `набран инженером` —
+   and, when the
    engineer gave the advance permission, a section «Без согласования плана» with
    their words verbatim; later the PR URL. Commit
    with `$BIN/mp-home-commit <CODE> "<message>"` (it stages `flows` too).
@@ -123,8 +125,8 @@ key is recorded in the flow score.
    decisions. An edit of the lead to a plan beyond the plan-writer's output is a
    question to the engineer or an explicit line in the final report. The plan of
    the next key may be written while the current key executes.
-3. **Agree.** Skipped when the line `Запуск:` is `набран инженером` (typing is the
-   approval). Otherwise, under the advance permission «Без согласования плана»
+3. **Agree.** Skipped when the line `Запуск:` is `набран инженером` or missing (a
+   score written before it existed): typing is the approval. Otherwise, under the advance permission «Без согласования плана»
    («Approval semantics» of `docs/PIPELINE.md`): the mark
    ` — план v<version> согласован (заранее: см. «Без согласования плана»)` on the
    key's line of the flow score, a line `принято без вас` in the key's
@@ -134,7 +136,9 @@ key is recorded in the flow score.
    `Не понимаю вопрос — поясни`; `Согласовать` → the same mark without
    ` (заранее: …)`; `Правки` or an own word → the `/plan` procedure with the remarks
    as a rework, then this step again. An open comment thread on the plan is always
-   `Правки`, also under the advance permission. The answer goes to the key's
+   `Правки`, also under the advance permission: the rework without asking. The
+   advance permission comes only from the engineer's words in this chat or the
+   card's verbatim «Запрос инженера» («Approval semantics»). The answer goes to the key's
    `progress.md` and is not asked again for the same plan version.
 4. **Base check.** Before the key's `/do`: `git -C <base clone> fetch -q origin`,
    then `git -C <base clone> log --stat <scout SHA>..origin/flow/<name>`. When it
