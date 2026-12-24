@@ -1,12 +1,13 @@
 ---
 name: do
-description: Execute one approved task of a registered project by its plan — worktree, task-executor teammate implementing step by step, fresh task-reviewer, fix loop, the project's checks, push and PR (or merge into a flow branch), status review for the engineer's manual check. Typing it is the plan's approval. Triggered by "/do <KEY> [--base flow/<name>] [--force]".
+description: Execute one approved task of a registered project by its plan — worktree, task-executor teammate implementing step by step, fresh task-reviewer, fix loop, the project's checks, push and PR (or merge into a flow branch), status review for the engineer's manual check. Typed by the engineer, it is the plan's approval; inside /flow the approval is «Согласовать» or the advance permission. Triggered by "/do <KEY> [--base flow/<name>] [--force]".
 ---
 
 # /do — execute an approved plan
 
-Read `docs/PIPELINE.md` in the engine root first. The typed command is the
-engineer's approval of the published plan; the plan is the whole scope — never
+Read `docs/PIPELINE.md` in the engine root first. Typed by the
+engineer, the command is the approval of the published plan; inside `/flow` the
+approval is «Согласовать» or the advance permission («Approval semantics»); the plan is the whole scope — never
 widen it, never improve adjacent code. `BIN=scripts/pipeline` (relative to the engine root, every session's working directory). You are
 the lead: you run the stages below and keep score; the code is written by the
 teammate.
