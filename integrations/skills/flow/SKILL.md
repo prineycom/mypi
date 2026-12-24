@@ -301,7 +301,7 @@ Strictly one key executes at a time. `<task folder>` is `$BIN/mp-task dir <KEY>`
 by the task folder without asking: the line's last mark is ` — слит <SHA>, отложен`
 → by the engineer's answer to its parked question: `Принять результат` → step 9;
 `Ещё самотест с бюджетом <N>` → step 8 with that budget; `Исправить <…>` → the
-executor by resume with it, then step 6 onward; the status is `review`, `pr.md`
+executor by resume with it, one review round, then step 6 onward; the status is `review`, `pr.md`
 names this flow and the line is not ticked → step 8; `do-report.json` exists → step 5; otherwise
 step 1 — also for a key back from «Замечания», whose base check runs before the
 template of step 3. An answer already recorded in the key's `progress.md` for this
