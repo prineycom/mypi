@@ -439,7 +439,7 @@ One writer per fact; nothing is written twice.
   (with its commit when committed) or a derive link it published; `decision` — the
   engineer's answer to `AskUserQuestion` or `mypi_ask` in full, or a question the
   question check removed (`by: question_check`, written by `mypi ask check` itself
-  through `journal_turn`); decisions of the lead and the plan gate go through
+  through `journal_turn`, only when the project turns the check on); decisions of the lead and the plan gate go through
   `journal_record`;
   `milestone` — through `journal_record`, written by the commands of later steps.
   Secrets (keys, tokens, passwords) are replaced with `[redacted]` when a record is
@@ -532,7 +532,10 @@ term explained, what each option leads to for the engineer, the recommendation �
 the same options, as often as the engineer chooses it. In Pi `mypi_ask` adds
 «(рекомендую)», «Не понимаю вопрос — поясни» and «Своё слово» itself and returns
 `{"answer":null,"explain":true}` for that option (`docs/agents/agent-integration.md`).
-Before every question the engine runs the question check (Claude: the PreToolUse hook
+The question check is off by default (threshold 1): every question reaches the
+engineer. A project turns it on by setting `questionCheckThreshold` below 1 in
+`flow.json`; organization chats and the global chat cannot turn it on. When it is on,
+before every question the engine runs the question check (Claude: the PreToolUse hook
 `mypi ask check --hook`; Pi: inside `mypi_ask`). It removes only a question that Jev
 rated as noise, and that is not a bypass: the agent takes the recommended option, and
 the decision is recorded — at the plan stage as a card «решено без вас» in the plan's

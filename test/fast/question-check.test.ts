@@ -170,7 +170,7 @@ test('the hook input drops the explain option and the recommendation mark from t
 });
 
 test('ask check --hook denies a noise question with the recommended option and journals it', async t => {
-  const root = home(t);
+  const root = home(t, '{"questionCheckThreshold":0.7}');
   const { runner, backend, journal } = session('MP-7');
   const { calls, deps } = jev(NOISE);
   const output = await askCheck(runner, backend, root, hook(hookText([{ question: 'Continue?', options: labels }], join(root, 'claude.jsonl'))), { ...deps, readFile }) as string;
@@ -190,12 +190,12 @@ test('ask check --hook denies a noise question with the recommended option and j
 
 test('a fork, a mixed call, no session key, threshold 1 from flow.json or a rejected journal write asks', async t => {
   const cases: [string, Record<string, number>, string | null, string | undefined, { question: string; options: { label: string }[] }[], number, { index: number; error: string }[]][] = [
-    ['fork', FORK, 'MP-7', undefined, [{ question: 'Where?', options: labels }], 1, []],
-    ['mixed', NOISE, 'MP-7', undefined, [{ question: 'Continue?', options: labels }, { question: 'Release now?', options: labels }], 1, []],
+    ['fork', FORK, 'MP-7', '{"questionCheckThreshold":0.7}', [{ question: 'Where?', options: labels }], 1, []],
+    ['mixed', NOISE, 'MP-7', '{"questionCheckThreshold":0.7}', [{ question: 'Continue?', options: labels }, { question: 'Release now?', options: labels }], 1, []],
     ['no key', NOISE, null, undefined, [{ question: 'Continue?', options: labels }], 0, []],
     ['threshold 1', NOISE, 'MP', '{"questionCheckThreshold":1}', [{ question: 'Continue?', options: labels }], 0, []],
     ['one option', NOISE, 'MP', undefined, [{ question: 'Continue?', options: [{ label: 'A' }, { label: 'Не понимаю вопрос — поясни' }] }], 0, []],
-    ['rejected', NOISE, 'MP-7', undefined, [{ question: 'Continue?', options: labels }], 1, [{ index: 0, error: 'invalid' }]],
+    ['rejected', NOISE, 'MP-7', '{"questionCheckThreshold":0.7}', [{ question: 'Continue?', options: labels }], 1, [{ index: 0, error: 'invalid' }]],
   ];
   for (const [name, answer, key, flow, questions, fetched, rejected] of cases) {
     const root = home(t, flow);
@@ -208,7 +208,7 @@ test('a fork, a mixed call, no session key, threshold 1 from flow.json or a reje
 });
 
 test('the re-ask after «Не понимаю вопрос — поясни» is always asked', async t => {
-  const root = home(t);
+  const root = home(t, '{"questionCheckThreshold":0.7}');
   const path = join(root, 'claude.jsonl');
   const records = [
     { type: 'user', turnOrigin: 'human', message: { role: 'user', content: 'сделай' } },
@@ -241,7 +241,7 @@ test('a deny reason in a tool_result yields no decision (MP-138 skips at src/app
 });
 
 test('ask check for Pi prints the taken option and reads the engineer and agent text from the session file', async t => {
-  const root = home(t);
+  const root = home(t, '{"questionCheckThreshold":0.7}');
   const file = join(root, 'pi.jsonl');
   writeFileSync(file, [
     { type: 'session', cwd: root },
@@ -262,7 +262,7 @@ test('ask check for Pi prints the taken option and reads the engineer and agent 
 });
 
 test('the hook asks without a readable transcript: the re-ask after explain could not be seen', async t => {
-  const root = home(t);
+  const root = home(t, '{"questionCheckThreshold":0.7}');
   for (const transcript of [undefined, join(root, 'missing.jsonl')]) {
     const { runner, backend, journal } = session('MP-7');
     const { calls, deps } = jev(NOISE);
@@ -271,21 +271,34 @@ test('the hook asks without a readable transcript: the re-ask after explain coul
   }
 });
 
-test('an organization chat with a hyphen is checked with t 0.7 and no task card', async t => {
+test('an organization chat asks without the check: the default threshold is 1', async t => {
   const root = home(t);
   const { runner, backend, journal, lookups } = session('tb-ff');
   const { calls, deps } = jev(NOISE);
   const output = await askCheck(runner, backend, root, hook(hookText([{ question: 'Continue?', options: labels }], join(root, 'claude.jsonl'))),
-    { ...deps, readFile }) as string;
-  assert.match(JSON.parse(output).hookSpecificOutput.permissionDecisionReason, /continue 0\.95 > t 0\.7/);
+    { ...deps, readFile });
+  assert.equal(output, '');
+  assert.equal(calls.length, 0);
+  assert.equal(journal.length, 0);
   assert.deepEqual(lookups, []);
-  const state = JSON.parse(calls[0]!.init.body as string).state;
-  assert.deepEqual([state.task_card, state.principles], ['', 'home vision']);
-  assert.equal(journal.length, 1);
+});
+
+test('without flow.json the question is asked: no Jev call, no key read, no journal', async t => {
+  const root = home(t);
+  const { runner, backend, journal, lookups } = session('MP-7');
+  const { calls, deps } = jev(NOISE);
+  let keys = 0;
+  const apiKey = () => { keys++; return 'fake-key'; };
+  assert.equal(await askCheck(runner, backend, root, hook(hookText([{ question: 'Continue?', options: labels }], join(root, 'claude.jsonl'))),
+    { ...deps, apiKey, readFile }), '');
+  assert.deepEqual(await askCheck(runner, backend, root, { name: 'ask_check', agent: 'pi', nativeId: 'p1', question: 'Continue?', options: ['A', 'B'] },
+    { ...deps, apiKey, readFile }), { ask: true });
+  assert.deepEqual([calls.length, keys, journal.length], [0, 0, 0]);
+  assert.ok(!lookups.includes('task_show'));
 });
 
 test('the questions of one call share one key lookup and one deadline', async t => {
-  const root = home(t);
+  const root = home(t, '{"questionCheckThreshold":0.7}');
   const { runner, backend, journal } = session('MP-7');
   const deadline = new AbortController();
   const signals: AbortSignal[] = [];
