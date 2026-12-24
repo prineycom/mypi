@@ -506,6 +506,41 @@ One writer per fact; nothing is written twice.
   `comment` and `set_state: resolved` and a reply saying what changed. `/do` refuses to start while a thread is open, unless typed with
   `--force`.
 
+## On a blocker
+
+A blocker is a task, not a stop. This is the one rule for `/plan`, `/do`, `/flow`
+and `/epic` in Claude and Pi; skills and prompts link here and do not restate it.
+
+1. Whose blocker. The engineer's only: a release, production or live data,
+   deleting data, money, a secret the agent does not have, someone else's
+   machine, publication outward, a change of the task's scope, a product fork of
+   classes K1–K8 in `home/vision.md`, and the other decisions «Where /flow waits
+   for the engineer» lists. Everything else is the agent's.
+2. A technical blocker the agent removes itself: find the cause; retry only when
+   it knows why the result will differ now; take another path; work around it
+   (rerun a hung CI job, a neighbouring tool, the part of the work the blocker
+   does not touch). Each such decision is a line «принято без вас» by «Where
+   /flow waits for the engineer». Never weaken a check or report red as green: no
+   disabled or skipped test, no lowered threshold or budget.
+3. The engineer's blocker with other work left: record the recommended default,
+   do every reversible step inside the task's worktree that does not depend on
+   the answer, park what does and go on. A parked key gets
+   `mp-task status <KEY> blocked "<what is needed>"` from the agent itself;
+   the other keys go on. The collected questions are asked together at the end of
+   the run, before the PR, or earlier before the first irreversible or outward
+   step; an answer resumes the parked key, a key still waiting stays parked and
+   the others merge. Gates are not reversible steps: no `/do` before the plan is
+   agreed, no merge, release or `done` without the engineer's word; the plan's
+   «Согласовать / Правки» and the Pi after-PR question are asked where they stand.
+   A fork of the engineer's class holds its key; the other keys go on.
+4. A stop only when nothing can go on without the engineer — a stop with ways
+   forward, one question: what happened (one line), what was tried, two or three
+   ways to continue (the recommended first), the one concrete thing needed from
+   the engineer. «Stop» is never an option; Cancel (Escape) still stops the run.
+5. A fuse: the same thing at most three times, each attempt different; after the
+   third — step 4. Waiting for a resource (the verify lock of «Checks») is not an
+   attempt.
+
 ## Where /flow waits for the engineer
 
 `/flow` asks the engineer only a decision of the engineer's class: a fork of «The
