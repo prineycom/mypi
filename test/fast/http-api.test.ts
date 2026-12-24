@@ -26,7 +26,7 @@ function harness(outcomes: Record<string, (command: AppCommand) => unknown> = {}
       { id: 4, entry: { at: 'a', scope: { type: 'task', key: 'MP-1' }, event_type: 'milestone', text: 'milestone: PR', data: { what: 'PR' } } }], next: null }),
     message_send: () => ({ message: 7, delivered: false }),
     project_flow: () => ({ project: 'one/project', code: 'MP', source: 'default', file: '/home/projects/one/project/flow.json', integration: 'main',
-      taskBranch: 'task/{KEY}-{slug}', prTarget: 'main', mergeMethod: 'merge', release: null, questionCheckThreshold: 0.7 }),
+      taskBranch: 'task/{KEY}-{slug}', prTarget: 'main', mergeMethod: 'merge', release: null, questionCheckThreshold: 1 }),
     journal_add: () => ({ saved: '12' }),
     sessions: () => ({ tree: { key: 'global', session: { agent: 'claude', nativeId: 'g1', state: 'live' },
       sessions: [{ agent: 'claude', nativeId: 'g1', device: 'host', activeAt: 'a', state: 'live' }, { agent: 'pi', nativeId: 'p1', device: 'host', activeAt: null, state: 'closed' }],
@@ -126,7 +126,7 @@ test('responses use the stable envelope and map fields explicitly', async () => 
     { id: 4, at: 'a', scope: { type: 'task', key: 'MP-1' }, type: 'milestone', text: 'milestone: PR', artifacts: [], data: { what: 'PR' } }], next: null } });
   assert.deepEqual((await call('GET', '/v1/info', { token: 'r-token' })).body, { apiVersion: 1, data: info });
   assert.deepEqual((await call('GET', '/v1/projects/MP/flow', { token: 'r-token' })).body, { apiVersion: 1, data: { project: 'one/project', code: 'MP',
-    source: 'default', integration: 'main', taskBranch: 'task/{KEY}-{slug}', prTarget: 'main', mergeMethod: 'merge', release: null, questionCheckThreshold: 0.7 } });
+    source: 'default', integration: 'main', taskBranch: 'task/{KEY}-{slug}', prTarget: 'main', mergeMethod: 'merge', release: null, questionCheckThreshold: 1 } });
 });
 
 test("writes translate with the token's sender, strict JSON bodies and the task_update rules", async () => {
