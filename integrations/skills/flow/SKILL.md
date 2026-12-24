@@ -609,13 +609,19 @@ every question of this skill is one `mypi_ask` call: `question` — the literal 
 or finding and one line of reasoning per option; `options` — 2–4 short labels, the
 recommended one first, without «(рекомендую)», «Не понимаю вопрос — поясни» and «Своё
 слово» (the tool adds them). Never ask in plain chat text and never two questions in
-one call. The run waits for the answer; no retry, no bypass, no weakened check in its place.
+one call. Never weaken a check or report red as green; retry, another path and
+workarounds are the lead's work («On a blocker» of `docs/PIPELINE.md`).
 
-A key stop question is one `mypi_ask` with the literal output and the options
-`Остановить (blocked)`, `Остановить`: the first sets `$BIN/mp-task status <KEY>
-blocked "в потоке <name>: <one line>"`, both stop the run. A flow stop question has
-the options `Остановить`, `Повторить`: the second runs the step again after the
-engineer has fixed its cause.
+A key stop question and a flow stop question come only after «On a blocker», steps 2
+and 5. Each is a stop with ways forward: one `mypi_ask` whose `question` says what
+happened (one line, the literal output below it), what was tried and the one thing
+needed from the engineer, and whose `options` are two or three ways to continue, the
+recommended first — such as `Новая попытка по гипотезе <X>`, `Отложить ключ
+(blocked), остальные дальше`, `Сузить задачу до <…>`; «stop» is never an option. A
+key stop question first parks the key: `$BIN/mp-task status <KEY> blocked "в потоке
+<name>: <what is needed>"`; the run goes on with the other keys and asks it with the
+collected questions at «Finish» step 3, unless no other work is left. A flow stop
+question is asked at once.
 
 - `{ answer, custom }` → append `- <YYYY-MM-DD HH:MM> <question in one line> →
   <answer>` (with ` (своё слово)` when `custom` is true) to `progress.md` in the
@@ -632,8 +638,8 @@ engineer has fixed its cause.
 - An error result (no interactive UI) → stop and say that `/flow` needs an
   interactive Pi session.
 
-`blocked` is set only when the engineer answers so; the run then stops, later keys
-stay untouched.
+The lead sets `blocked` itself when it parks a key; an answer resumes the key from its
+stage, `Отложить ключ` leaves it `blocked` and out of the PR.
 
 ## Never
 
