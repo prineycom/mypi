@@ -557,7 +557,8 @@ key's `progress.md`, a section «Принято без вас» of `pr.md` and t
 version of a plan comes only from a change of its scope or of its Acceptance
 («Готово»); other details go to `progress.md` without a new agreement. `/plan` (step 4)
 and `/do` in flow mode keep the same rule. Each point below is one `AskUserQuestion`
-(in Pi one `mypi_ask`, «Pi») in the flow's chat, and the run waits for the answer.
+(in Pi one `mypi_ask`, «Pi») in the flow's chat; while it is open the lead goes on by
+«On a blocker», step 3.
 Every `AskUserQuestion` of `/plan`, `/do`, `/flow` and `/epic` has this form: header
 ≤ 12 characters; two or three options of the lead, the recommended one first and
 labelled `(рекомендую)`, one line of reasoning per option; and always the last option
@@ -578,10 +579,10 @@ decision map («Решения плана», `docs/PLAN-FORMAT.md`), in `/do`, `
 stage's report; the `decision` record (`by: question_check`) is in the journal already.
 The re-ask after «Не понимаю вопрос — поясни» is never removed. The threshold is the
 project's `questionCheckThreshold` in `flow.json` (`docs/M1-CLI.md`, «ask check»).
-No retry, no bypass, no weakened check in its place; `blocked` only when the engineer
-answers so.
+Never weaken a check or report red as green; retry, another path and workarounds are
+the agent's work («On a blocker»). The lead sets `blocked` itself when it parks a key,
+with what the key needs.
 
-- a dependency outside the run that is not `review`, `merged` or `done`;
 - a fork of a plan of the engineer's class, one question at a time; the lead decides
   the other forks and the plan records them as decided without asking (cards of
   «Карта решений» in `docs/PLAN-FORMAT.md`);
@@ -597,18 +598,22 @@ answers so.
 - an edit of the lead to a plan beyond the plan-writer's output (or an explicit
   line in the report);
 - `openPoints` of the executor of the engineer's class;
-- a review finding that needs a decision beyond the plan, findings still blocking
-  after the second review round, a fix — of a finding or of advice — that would
-  change the plan's scope or its Acceptance;
-- red checks or CI the plan's scope cannot fix, or still red after three attempts;
-  CI red only on the test budget with `fail 0` is reported with the measurements,
-  never rerun in a loop;
-- an exceeded budget, a change of scope, a new task found on the way;
+- a review finding that needs a decision beyond the plan, a fix — of a finding or of
+  advice — that would change the plan's scope or its Acceptance;
+- red checks or CI the plan's scope cannot fix; CI red only on the test budget with
+  `fail 0` is reported with the measurements, never rerun in a loop;
+- an exceeded budget, a change of scope;
 - a subtask in `blocked` or another status that is not taken as it is (include or
-  skip);
-- a cycle between the subtask tree and the «Связи» dependencies (the tree's order,
-  or stop);
-- red checks on the assembled flow branch before the PR.
+  skip).
+
+Technical blockers go by «On a blocker», not here: a dependency outside the run that
+is not `review`, `merged` or `done` — go on with a mark, recorded as `/do --force`
+records it; findings still blocking after the second review round — more rounds, each
+different (a fresh executor, an investigator), after the third a stop with ways
+forward; red checks or CI — attempts that differ, after three a stop with ways
+forward; a new task found on the way — go on and list it in the report, creating it
+only on request; a cycle between the subtask tree and «Связи» — the tree's order; red
+checks on the assembled flow branch — the same as red checks.
 
 Cheap review advice inside the plan's scope is fixed by the executor, followed
 by one more review round; other advice goes into `pr.md` and the PR. The order of
@@ -678,5 +683,6 @@ else `<checkoutPath>/CLAUDE.md`.
   `progress` made. Never rewrite or force-push home history: the references live
   in it.
 - A stage is passed by its named condition with the command output as evidence,
-  never by "looks done". A check still red after three fix attempts is an open
-  point, not a fourth attempt. Never a weakened check.
+  never by "looks done". A check still red after three fix attempts, each different,
+  is a stop with ways forward («On a blocker»), not a fourth attempt. Never a
+  weakened check.
