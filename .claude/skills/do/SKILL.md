@@ -81,21 +81,23 @@ manual check); `/mp-ship` registers it.
    `do-report.json`. `openPoints` non-empty → decide: a question the code can
    answer goes to a `task-investigator` subagent and back to the teammate by
    `SendMessage`; a question only the engineer can answer → status `blocked`
-   with the reason, report, stop (flow mode: a question, see «Flow mode»).
+   with the reason and ways forward, report, stop (flow mode: see «Flow mode»).
 
 3. **Review.** Spawn `task-reviewer` (fresh subagent, never the teammate) with:
    the plan path, the worktree path, the diff range `<base>..<head>` from the
    report, and the instruction that its final message is one JSON object. Save it
    as `review-report.json`. `changes_required` → `SendMessage` the blocking
    findings to the teammate verbatim; it fixes and reports again; then one more
-   review of the new diff. Still blocking after the second round → status
-   `blocked` with the findings, stop (flow mode: a question, see «Flow mode»). In
+   review of the new diff. Still blocking after the second round → more rounds by
+   «On a blocker», each different (a fresh teammate, a `task-investigator`), after
+   the third → status `blocked` with the findings and ways forward, stop (flow
+   mode: see «Flow mode»). In
    single mode `advice` findings go into `pr.md`, not into the code; flow mode
    treats them by «Flow mode».
 
 4. **Checks.** In the worktree, yourself: the project's checks (Preconditions 5);
    for MP one verify at a time and the retry rule from `PIPELINE.md`. Red → send the literal output to the teammate; three attempts,
-   then `blocked` (flow mode: a question). Keep the last output's tail for `pr.md`.
+   each different, then `blocked` with ways forward (flow mode: see «Flow mode»). Keep the last output's tail for `pr.md`.
 
 5. **Deliver.**
    - Single mode (no `--base`): `git -C <worktree> push -u origin <branch>`, then
@@ -124,35 +126,40 @@ manual check); `/mp-ship` registers it.
    verdict, open advice, and «ждёт вашей ручной проверки; /mp-ship <KEY> мержит». In
    flow mode the report goes to the run, which continues with its next step.
 
-A stage you cannot pass becomes `blocked` with the literal failing output in the
-reason and in `progress.md`; the worktree and branch stay as they are. In flow
-mode such a stage is first a question to the engineer («Flow mode»).
+A stage you cannot pass after «On a blocker», steps 2 and 5, becomes `blocked` with
+the literal failing output and with two or three ways to continue in the reason and
+in `progress.md`; the worktree and branch stay as they are. In flow mode such a stage
+parks the key by «Flow mode».
 
 ## Flow mode
 
 `--base flow/<name>` is flow mode: `/flow` runs this procedure inline in its own
-chat, so questions reach the engineer. Each of these stops is one
-`AskUserQuestion` by «Questions» of the `flow` skill, and the run waits for the
-answer instead of setting `blocked`:
+chat, so questions reach the engineer. Each of these is a question of the
+engineer's class: the stage records the recommended default, does what does not
+depend on it, the lead sets `blocked` with what is needed and `/flow` asks it with
+the collected questions («On a blocker», step 3):
 
 - `openPoints` of the engineer's class (stage 2);
 - a review finding that needs a decision beyond the plan (stage 3);
-- findings still blocking after the second review round (stage 3);
 - a fix — of a finding or of advice — that would change the plan's scope or its
   Acceptance (stage 3);
-- red checks the plan's scope cannot fix, or still red after three attempts
-  (stage 4);
+- red checks the plan's scope cannot fix (stage 4);
 - an exceeded budget (the test budget, the model-turn budget of a stand);
-- a change of the task's scope, or a new task found on the way;
-- an unmet dependency of «Preconditions» 3, a dirty worktree in stage 1, and any
-  other stage this procedure would set `blocked` at.
+- a change of the task's scope.
+
+Technical stops go by «On a blocker»: more review rounds or check attempts, each
+different, after three a stop with ways forward; an unmet dependency of
+«Preconditions» 3 — go on as `--force` does, recorded; a dirty worktree in stage 1 —
+this run's own earlier changes: go on with them; someone else's: a stop with ways
+forward, never discard; a new task found on the way — listed in the report.
 
 Which decisions are the engineer's, and how the lead records the others («принято
 без вас» in `progress.md` and `pr.md`), is «Where /flow waits for the engineer» of
 `docs/PIPELINE.md`.
 
-No retry and no bypass in place of the answer. The answer goes into
-`progress.md` (`вопрос: <question> — ответ: <answer>`) and the stage goes on by
-it; `blocked` is set only when the engineer answers so. Review advice: a cheap
+Never weaken a check or report red as green; retry, another path and workarounds are
+the lead's work («On a blocker»). The answer goes into `progress.md` (`вопрос:
+<question> — ответ: <answer>`) and the stage goes on by it; the lead sets `blocked`
+when it parks the key; an answer resumes it. Review advice: a cheap
 fix inside the plan's scope goes to the teammate by `SendMessage`, then one more
 review round of the new diff; the rest goes into `pr.md`.
