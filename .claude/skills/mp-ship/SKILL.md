@@ -47,7 +47,7 @@ print the refusal text from `docs/PIPELINE.md` and stop. This step runs before `
    stop and report.
 4. **Merge.** `gh pr merge <url> --<mergeMethod>` (mypi has no flow.json, so the
    default `merge` keeps the merge commits of its convention: `git log --merges`
-   shows them). Then for the key (every key of a flow), in this order — by
+   shows them). Then for the key (every ticked key of the flow score), in this order — by
    «Journal» of `docs/PIPELINE.md`, item 1 leaves the engine's `status_changed`
    entry and item 3 the skill's `progress` entry:
    1. `$BIN/mp-task status <KEY> merged "смержено в <prTarget>: <merge sha>"`.
