@@ -298,8 +298,11 @@ Strictly one key at a time. For each key:
 
 Strictly one key executes at a time. `<task folder>` is `$BIN/mp-task dir <KEY>`,
 `<flow worktree>` and `<base clone>` are those of «Flow branch». The stage, decided
-by the task folder without asking: the status is `review`, `pr.md` names this flow
-and the line is not ticked → step 8; `do-report.json` exists → step 5; otherwise
+by the task folder without asking: the line's last mark is ` — слит <SHA>, отложен`
+→ by the engineer's answer to its parked question: `Принять результат` → step 9;
+`Ещё самотест с бюджетом <N>` → step 8 with that budget; `Исправить <…>` → the
+executor by resume with it, then step 6 onward; the status is `review`, `pr.md`
+names this flow and the line is not ticked → step 8; `do-report.json` exists → step 5; otherwise
 step 1 — also for a key back from «Замечания», whose base check runs before the
 template of step 3. An answer already recorded in the key's `progress.md` for this
 key and this plan version is not asked again.
@@ -443,7 +446,8 @@ memory or made up.
    merge SHA>, отложен`; then the next key, and at «Finish» step 3 one `mypi_ask`
    with the items, options `Принять результат`, `Ещё самотест с бюджетом <N>`,
    `Исправить <…>`.
-9. **Record.** Tick the key's line (`- [ ]` → `- [x]`) and append ` — смержено
+9. **Record.** Tick the key's line (`- [ ]` → `- [x]`); the mark below replaces a
+   ` — слит <SHA>, отложен` mark when the line has one, else it is appended: ` — смержено
    <flow merge SHA>, ревью <status of the newest round> (<rounds> р.), самотест
    <passed>/<total> | не требуется`; `$BIN/mp-home-commit <CODE> "flow <name>: <KEY>
    merged"`. The run writes no `progress` of its own. Then the next key; after the
@@ -670,9 +674,12 @@ question is asked at once.
 - An error result (no interactive UI) → stop and say that `/flow` needs an
   interactive Pi session.
 
-The lead sets `blocked` itself when it parks a key; an answer resumes the key from its
-stage, `Отложить ключ` leaves it `blocked` and out of the PR, or named in it as
-«parked after merge» by «Finish» step 3.
+The lead sets `blocked` itself when it parks a key. An answer that resumes a parked
+key first sets its status back, then the lead acts: before its flow merge
+`$BIN/mp-task status <KEY> in_progress "в потоке <name>: ответ инженера: <answer>"`
+and «Per key» from its parked stage; after its flow merge the same with `review`
+and «Execution of the key» by its stage rule. `Отложить ключ` leaves it `blocked`
+and out of the PR, or named in it as «parked after merge» by «Finish» step 3.
 
 ## Never
 
