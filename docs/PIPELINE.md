@@ -381,7 +381,8 @@ only `mp-home-commit` commits what is already written.
   «Одобрить»).
 - `done`: the engineer's word after the installed engine runs the change. The
   pipeline never sets it.
-- `blocked`: the pipeline stopped on an open point; the reason names it.
+- `blocked`: the pipeline stopped or parked a key on an open point; the reason names
+  what is needed.
 
 Every status reason carries the relevant link: derive URL or PR URL.
 
@@ -506,6 +507,41 @@ One writer per fact; nothing is written twice.
   `comment` and `set_state: resolved` and a reply saying what changed. `/do` refuses to start while a thread is open, unless typed with
   `--force`.
 
+## On a blocker
+
+A blocker is a task, not a stop. This is the one rule for `/plan`, `/do`, `/flow`
+and `/epic` in Claude and Pi; skills and prompts link here and do not restate it.
+
+1. Whose blocker. The engineer's only: a release, production or live data,
+   deleting data, money, a secret the agent does not have, someone else's
+   machine, publication outward, a change of the task's scope, a product fork of
+   classes K1–K8 in `home/vision.md`, and the other decisions «Where /flow waits
+   for the engineer» lists. Everything else is the agent's.
+2. A technical blocker the agent removes itself: find the cause; retry only when
+   it knows why the result will differ now; take another path; work around it
+   (rerun a hung CI job, a neighbouring tool, the part of the work the blocker
+   does not touch). Each such decision is a line «принято без вас» by «Where
+   /flow waits for the engineer». Never weaken a check or report red as green: no
+   disabled or skipped test, no lowered threshold or budget.
+3. The engineer's blocker with other work left: record the recommended default,
+   do every reversible step inside the task's worktree that does not depend on
+   the answer, park what does and go on. A parked key gets
+   `mp-task status <KEY> blocked "<what is needed>"` from the agent itself;
+   the other keys go on. The collected questions are asked together at the end of
+   the run, before the PR, or earlier before the first irreversible or outward
+   step; an answer resumes the parked key, a key still waiting stays parked and
+   the others merge. Gates are not reversible steps: no `/do` before the plan is
+   agreed, no merge, release or `done` without the engineer's word; the plan's
+   «Согласовать / Правки» and the Pi after-PR question are asked where they stand.
+   A fork of the engineer's class holds its key; the other keys go on.
+4. A stop only when nothing can go on without the engineer — a stop with ways
+   forward, one question: what happened (one line), what was tried, two or three
+   ways to continue (the recommended first), the one concrete thing needed from
+   the engineer. «Stop» is never an option; Cancel (Escape) still stops the run.
+5. A fuse: the same thing at most three times, each attempt different; after the
+   third — step 4. Waiting for a resource (the verify lock of «Checks») is not an
+   attempt.
+
 ## Where /flow waits for the engineer
 
 `/flow` asks the engineer only a decision of the engineer's class: a fork of «The
@@ -522,7 +558,8 @@ key's `progress.md`, a section «Принято без вас» of `pr.md` and t
 version of a plan comes only from a change of its scope or of its Acceptance
 («Готово»); other details go to `progress.md` without a new agreement. `/plan` (step 4)
 and `/do` in flow mode keep the same rule. Each point below is one `AskUserQuestion`
-(in Pi one `mypi_ask`, «Pi») in the flow's chat, and the run waits for the answer.
+(in Pi one `mypi_ask`, «Pi») in the flow's chat; while it is open the lead goes on by
+«On a blocker», step 3.
 Every `AskUserQuestion` of `/plan`, `/do`, `/flow` and `/epic` has this form: header
 ≤ 12 characters; two or three options of the lead, the recommended one first and
 labelled `(рекомендую)`, one line of reasoning per option; and always the last option
@@ -543,10 +580,10 @@ decision map («Решения плана», `docs/PLAN-FORMAT.md`), in `/do`, `
 stage's report; the `decision` record (`by: question_check`) is in the journal already.
 The re-ask after «Не понимаю вопрос — поясни» is never removed. The threshold is the
 project's `questionCheckThreshold` in `flow.json` (`docs/M1-CLI.md`, «ask check»).
-No retry, no bypass, no weakened check in its place; `blocked` only when the engineer
-answers so.
+Never weaken a check or report red as green; retry, another path and workarounds are
+the agent's work («On a blocker»). The lead sets `blocked` itself when it parks a key,
+with what the key needs.
 
-- a dependency outside the run that is not `review`, `merged` or `done`;
 - a fork of a plan of the engineer's class, one question at a time; the lead decides
   the other forks and the plan records them as decided without asking (cards of
   «Карта решений» in `docs/PLAN-FORMAT.md`);
@@ -562,18 +599,22 @@ answers so.
 - an edit of the lead to a plan beyond the plan-writer's output (or an explicit
   line in the report);
 - `openPoints` of the executor of the engineer's class;
-- a review finding that needs a decision beyond the plan, findings still blocking
-  after the second review round, a fix — of a finding or of advice — that would
-  change the plan's scope or its Acceptance;
-- red checks or CI the plan's scope cannot fix, or still red after three attempts;
-  CI red only on the test budget with `fail 0` is reported with the measurements,
-  never rerun in a loop;
-- an exceeded budget, a change of scope, a new task found on the way;
+- a review finding that needs a decision beyond the plan, a fix — of a finding or of
+  advice — that would change the plan's scope or its Acceptance;
+- red checks or CI the plan's scope cannot fix; CI red only on the test budget with
+  `fail 0` is reported with the measurements, never rerun in a loop;
+- an exceeded budget, a change of scope;
 - a subtask in `blocked` or another status that is not taken as it is (include or
-  skip);
-- a cycle between the subtask tree and the «Связи» dependencies (the tree's order,
-  or stop);
-- red checks on the assembled flow branch before the PR.
+  skip).
+
+Technical blockers go by «On a blocker», not here: a dependency outside the run that
+is not `review`, `merged` or `done` — go on with a mark, recorded as `/do --force`
+records it; findings still blocking after the second review round — more rounds, each
+different (a fresh executor, an investigator), after the third a stop with ways
+forward; red checks or CI — attempts that differ, after three a stop with ways
+forward; a new task found on the way — go on and list it in the report, creating it
+only on request; a cycle between the subtask tree and «Связи» — the tree's order; red
+checks on the assembled flow branch — the same as red checks.
 
 Cheap review advice inside the plan's scope is fixed by the executor, followed
 by one more review round; other advice goes into `pr.md` and the PR. The order of
@@ -643,5 +684,6 @@ else `<checkoutPath>/CLAUDE.md`.
   `progress` made. Never rewrite or force-push home history: the references live
   in it.
 - A stage is passed by its named condition with the command output as evidence,
-  never by "looks done". A check still red after three fix attempts is an open
-  point, not a fourth attempt. Never a weakened check.
+  never by "looks done". A check still red after three fix attempts, each different,
+  is a stop with ways forward («On a blocker»), not a fourth attempt. Never a
+  weakened check.

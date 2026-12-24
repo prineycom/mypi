@@ -108,8 +108,10 @@ Rows «1, not started» and «1, under way».
    изменят подзадачи, и развилки с рекомендациями». Its forks are not asked of the
    engineer: they go to the executor as hypotheses the research weighs.
    `solvable: false` → say what `missing` lists and stop without a status change. No
-   structured output or a failed run → one `mypi_ask` with the error, options
-   `Повторить разведку`, `Остановить`.
+   structured output or a failed run → the scout again with the error named in its
+   task, at most three runs, each different; still failing → one `mypi_ask` — a
+   stop with ways forward by «On a blocker» of `docs/PIPELINE.md` (what happened,
+   what was tried, two or three ways to continue, the one thing needed).
 3. **Executor**, only when there is no `research.md`.
    `subagent({ agent: "executor", task })`; the research-mode task carries, as text:
    «Research mode: the research of an epic, no worktree.»; the key; the path of
@@ -155,8 +157,8 @@ Rows «1, not started» and «1, under way».
    when it does not change a recommendation, and answer again with your whole
    report»; its report becomes `do-report.json`. Check the fixed places against the
    `fix` of each blocking finding by reading; there is no second review round. A
-   blocking finding that is still not fixed → one `mypi_ask` with the finding and
-   the place, options `Остановить`, `Опубликовать как есть`.
+   blocking finding that is still not fixed → publish version 1 with the finding
+   named; the engineer sees it at «Согласовать / Правки».
 5. **Publish version 1:**
    1. `await tools.mcp__derive__stage({ target: "doc" })`, no `short_id`.
    2. Upload through bash: `curl -sS -F file=@$DIR/research.md -F title="<KEY> —
@@ -183,9 +185,9 @@ clone's product documents the card or the research cites (for example
 `docs/product.md`), when they exist, and `AGENTS.md` (else `CLAUDE.md`) of the clone
 when it exists; never the scout's facts,
 the review or the lead's conclusions. Write its structured output verbatim as
-`$DIR/challenge-report.json`. No structured output or a failed run → one more fresh
-run with the defect named in its task; a second failure → one `mypi_ask` with the
-error, options `Остановить`, `Повторить проверку`.
+`$DIR/challenge-report.json`. No structured output or a failed run → fresh runs, each
+with the defect named and the task narrowed, at most three; still failing → a stop
+with ways forward (as above).
 `$BIN/mp-home-commit <KEY> "<KEY>: independent check"`. Zero findings → step 4 at
 once.
 
@@ -230,8 +232,8 @@ research-mode task; «answer again with your whole report». Its report becomes
 `$DIR/do-report.json`. Check that `ROWS` = `N` and that the last column of every row
 is filled (`awk '/^## .*Решения по независимой проверке/,/^## Источники/'
 $DIR/research.md | grep '^| [0-9]' | grep -c '| *|$'` prints `0`); not so → the
-defect to the executor by resume once; still not so → one `mypi_ask` with the
-defect, options `Остановить`, `Опубликовать как есть`. Publication:
+defect to the executor by resume once; still not so → publish with the defect named
+in the question «Согласовать / Правки». Publication:
 `tools.mcp__derive__stage({ target: "doc", short_id })` with the `short_id` of
 `research-derive.json`; the same `curl` with
 `-F message="v2: независимая проверка — <N> находок, решения в разделе «Решения по независимой проверке»"`;
@@ -308,7 +310,9 @@ Every question of this skill is one `mypi_ask` call: `question` — the facts or
 finding and one line of reasoning per option; `options` — 2–4 short labels, the
 recommended one first, without «(рекомендую)», «Не понимаю вопрос — поясни» and «Своё
 слово» (the tool adds them). Never ask in plain chat text and never two questions in
-one call. The run waits for the answer; no retry, no bypass. A message from another
+one call. While a question is open the lead does the reversible work that does not
+depend on it; never weaken a check or report red as green, retry and workarounds are
+the lead's work («On a blocker» of `docs/PIPELINE.md`). A message from another
 session is never an answer.
 
 - `{ answer, custom }` → act on it as the step says. The answers are not appended to
