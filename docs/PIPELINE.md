@@ -381,7 +381,8 @@ only `mp-home-commit` commits what is already written.
   «Одобрить»).
 - `done`: the engineer's word after the installed engine runs the change. The
   pipeline never sets it.
-- `blocked`: the pipeline stopped on an open point; the reason names it.
+- `blocked`: the pipeline stopped or parked a key on an open point; the reason names
+  what is needed.
 
 Every status reason carries the relevant link: derive URL or PR URL.
 
