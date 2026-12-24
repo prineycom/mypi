@@ -116,14 +116,13 @@ before their parent). Then the dependencies from the «Связи» section of e
 topological reordering that never puts a parent before its subtasks. Then the files
 each card names — tasks touching the same files go one after another, the one the
 others build on first — where those constraints allow it. A cycle between the tree
-and «Связи» is one `mypi_ask` with the cycle in the question, options
-`Порядок дерева подзадач`, `Остановить`. Announce the order in the chat: the keys in
+and «Связи»: take the tree's order and record it as «принято без вас» in the score's
+«Answers». Announce the order in the chat: the keys in
 order, a mark `подзадача <parent>` on each subtask, one line of reasoning per key,
 then on a line of its own the skipped subtasks with their status. Then go on without
 waiting for a confirmation. A dependency outside the run that is not `review`,
-`merged` or `done` is one `mypi_ask` before the start with the dependency and its
-status in the question, options `Остановить и ждать`, `Продолжить с пометкой`; the
-second answer is recorded in the key's `progress.md`, as `/do --force` records it.
+`merged` or `done`: go on with a mark, recorded in the key's `progress.md` as
+`/do --force` records it, and as «принято без вас».
 
 On resume the order of the score stands: print it with the stage of each key
 («Per key»), no new announcement.
@@ -192,11 +191,12 @@ of the clone when they exist, and the project's checks by «Checks» of
 instructions name no checks, the scout reports that as a fact. Before the call, note
 per key the SHA `git -C <base clone> rev-parse origin/flow/<name>` and append
 ` — разведка <SHA>` to the key's line in the score. An item with `ok: false` or
-`answer: null` is one `mypi_ask` with the error, options `Повторить разведку`,
-`Остановить`; «Повторить разведку» runs `subagent({ agent: "scout", task })` for
-that key. `solvable: false` is one `mypi_ask` with `missing` in the question,
-options `Остановить (blocked)`, `Остановить`: the first sets
-`$BIN/mp-task status <KEY> blocked "в потоке <name>: <missing>"`, both stop the run.
+`answer: null` → `subagent({ agent: "scout", task })` again for that key with the
+error named in its task, at most three runs, each different (a narrower task, the
+failing step named); still failing → a key stop question. `solvable: false` → park
+the key — `$BIN/mp-task status <KEY> blocked "в потоке <name>: <missing>"` — go on
+with the other keys, and at «Finish» step 3 one `mypi_ask` with `missing`, options
+`Дам <missing>`, `Сузить задачу до <…>`, `Отложить ключ`.
 Questions and plans still go one key at a time.
 
 ## Per key, in the announced order
@@ -238,8 +238,9 @@ Strictly one key at a time. For each key:
    `{ plan, questions }`: `plan: null` → each question of the engineer's class is one
    `mypi_ask` (`options` and `why` as the planner gave them), the lead answers the
    others itself; then the planner runs again with every answer added. Read the plan: an open question left in it, or no «Execution» section, is
-   a defect — send it back once with the decisions it missed; still defective → one
-   `mypi_ask` with the defect, options `Остановить`, `Опубликовать как есть`. Never
+   a defect — send it back with the decisions it missed, at most three planner runs,
+   each with the defect named; still defective → publish it with the defect named
+   in the question «Согласовать / Правки», where the engineer sees it. Never
    edit the plan file yourself.
 5. **Publish** (fresh plan and rework alike):
    1. `await tools.mcp__derive__stage({ target: "doc" })`; on rework pass `short_id`
@@ -314,10 +315,12 @@ memory or made up.
    изменилась: <files>»), step 5 of «Per key» as rework and step 6; after
    «Согласовать» append ` — разведка <new SHA>` to the line and come back here.
 2. **Worktree.** `$BIN/mp-worktree <KEY> --base flow/<name>` prints `worktree`,
-   `branch`, `base_ref`, `base` and `dirty`. An `error` → a key stop question with
-   the literal output. `dirty: true` → one `mypi_ask` with `git -C <worktree>
-   status --short`, options `Остановить (blocked)`, `Остановить`, `Продолжить с этим
-   состоянием`. Then `$BIN/mp-task status <KEY> in_progress "в потоке <name> по
+   `branch`, `base_ref`, `base` and `dirty`. An `error` → «On a blocker» (the cause,
+   `mp-worktree` again after it), then a key stop question with the literal output.
+   `dirty: true` → `git -C <worktree> status --short`: changes this run made before
+   (the key's own branch, files of its plan) → go on with them, recorded as «принято
+   без вас»; anything else → a key stop question with that output, never discarding
+   it. Then `$BIN/mp-task status <KEY> in_progress "в потоке <name> по
    плану v<version>: <url>"` (`version` and `url` of `derive.json`) and
    `$BIN/mp-home-commit <KEY> "<KEY>: execution started"`. When the plan's
    «Execution» names `parallel.js`, each part gets
@@ -355,8 +358,9 @@ memory or made up.
    a non-zero exit is your own defect: rewrite the file and check again.
 5. **Decide**, on the newest round, in this order:
    1. A failed run — the workflow failed, `executor.report` is null, a fix has
-      `ok: false`, a round has `status: null` → a key stop question with the
-      literal error.
+      `ok: false`, a round has `status: null` → resume the executor with the
+      error; a refused or failed resume → a fresh executor as «By resume» says;
+      still failing → a key stop question with the literal error.
    2. `openQuestions` of the executor: a question the code answers →
       `subagent({ agent: "investigator", task })`; one of the engineer's class → one
       `mypi_ask` each; the lead answers any other itself and records it as «принято
@@ -372,10 +376,10 @@ memory or made up.
       those files to `<base>` and commits, with the round's blocking findings in
       the same message; then one review round. «Оставить» → the round's blocking
       findings, if any, by resume, then one review round.
-   4. `changes_required` after the second round or a later one → one `mypi_ask`
-      with the blocking findings verbatim, options `Остановить (blocked)`, `Ещё
-      один раунд исправлений`; the second → the findings by resume, one review
-      round, this rule again. A finding whose fix would change the plan's scope or
+   4. `changes_required` after the second round or a later one → more rounds, each
+      different — a fresh executor of the plan's role, an `investigator` on the
+      finding — at most three more; still blocking → a key stop question with the
+      blocking findings verbatim. A finding whose fix would change the plan's scope or
       its Acceptance → one `mypi_ask` with the finding, options `Оставить по
       плану`, `Исправить по находке`; a fix that changes only procedural details
       (packages, mirrors, paths) is the lead's, recorded as «принято без вас»,
@@ -402,15 +406,17 @@ memory or made up.
    -- pnpm verify`; one verify on the machine; on `Unit mypi-tests already exists`
    or `already running` wait 60 s and retry, at most 5 times). Red → the literal
    output to the executor by resume (for parts, the part whose files the output
-   names; unclear — a key stop question), then the checks again; after three
-   attempts one `mypi_ask` with the literal output, options `Остановить
-   (blocked)`, `Ещё попытка`. Keep the last output's tail for `pr.md`.
+   names; unclear — the executor of the plan's role with the whole output), then the
+   checks again; three attempts, each different; then a key stop question with the
+   literal output, options `Новая попытка по гипотезе <X>`, `Отложить ключ
+   (blocked), остальные дальше`, `Сузить задачу до <…>`. Never merge red. Keep the last output's tail for `pr.md`.
 7. **Merge into the flow branch.** `git -C <worktree> push -u origin <branch>`;
    `git -C <flow worktree> merge --no-ff <branch> -m "Merge <KEY>: <title>"`;
    `git -C <flow worktree> push`, always before step 8: the stand clones the commit
-   from origin. A conflict → `git -C <flow worktree> merge --abort` and a key stop
-   question with the literal output; a failed push → a key stop question with the
-   literal output. Write `pr.md` in the
+   from origin. A conflict → resolve it by the plans of the keys as «Ship» step 1
+   says; a hunk the plans cannot answer → a key stop question. A failed push →
+   `git -C <flow worktree> fetch -q origin`, merge `origin/flow/<name>`, push again;
+   still failing → a key stop question. Write `pr.md` in the
    task folder: `# <KEY> — доставка (поток <name>)`, the flow merge SHA and the
    branch, the plan URL, the checks with their exit codes and the tail, the review
    rounds with what each fixed, open advice, the executor's `deviations`, the
@@ -428,8 +434,8 @@ memory or made up.
    items inside the plan's scope → the items and their evidence to the executor by
    resume, one review round, step 6, step 7, then `tester` again with the failed
    items. A failure that needs a decision, `openQuestions`, or `turns` over the
-   budget → one `mypi_ask` with the items, options `Остановить (blocked)`,
-   `Принять результат`.
+   budget → park the key and ask at «Finish» step 3 one `mypi_ask` with the items,
+   options `Принять результат`, `Ещё самотест с бюджетом <N>`, `Исправить <…>`.
 9. **Record.** Tick the key's line (`- [ ]` → `- [x]`) and append ` — смержено
    <flow merge SHA>, ревью <status of the newest round> (<rounds> р.), самотест
    <passed>/<total> | не требуется`; `$BIN/mp-home-commit <CODE> "flow <name>: <KEY>
@@ -453,14 +459,16 @@ report.
 
 1. In the flow worktree: the project's checks by «Checks» of `docs/PIPELINE.md`
    (none named — the check commands of the plans of all keys except the epic, in
-   order). Red → a flow stop question with the literal output; no PR before it is
-   answered.
+   order). Red → «On a blocker»: the fix through the executor of the key whose files
+   the output names, the checks again, three attempts, each different; then a flow
+   stop question; no PR while red.
 2. **Epic acceptance**, only when a typed key is the epic and
    `$($BIN/mp-task dir <EPIC>)/research.md` has the line `**Приёмка эпика:** да:
    <criterion>`. No `<project home>/stand.md` → one `mypi_ask` with the criterion
    and, per option, its cost (what a stand needs prepared, how long it takes and
    whether it touches the engineer's machine) by «Where /flow waits for the
-   engineer», options `Остановить`, `Пропустить приёмку эпика`. Otherwise
+   engineer», options `Подготовить стенд (<cost>)`, `Пропустить приёмку эпика`.
+   Otherwise
    `subagent({ agent: "tester", task })` with the criterion as its only item, the
    commit of the flow worktree's head, the stand document, the epic's folder as
    the task folder and a budget of 40 model turns; write `acceptance.md` in the
@@ -470,8 +478,11 @@ report.
    resume (a fresh `executor` with its plan when it is not retained), one review
    round, the checks, a new `--no-ff` merge, step 1, the failed items again. A
    failure that needs a decision or an exceeded budget → one `mypi_ask`, options
-   `Остановить`, `Принять результат`.
-3. **PR.** `gh pr list --repo <repository> --head flow/<name> --state open --json
+   `Принять результат`, `Исправить <subtask>`, `Ещё прогон`.
+3. **PR.** First the collected questions of the parked keys, one `mypi_ask` each; an
+   answer that resumes a key runs it from its parked stage by «Per key», then step 1
+   again; `Отложить ключ` or a key still waiting stays `blocked` and is left out of
+   the PR title and body. `gh pr list --repo <repository> --head flow/<name> --state open --json
    url --jq '.[0].url // ""'`: a URL → that PR (the pushes have updated it);
    otherwise `gh pr create --repo <repository> --base <prTarget> --head
    flow/<name> --title "Flow <name>: <KEY>, <KEY>, …" --body "<body>"` — also for
@@ -485,8 +496,9 @@ report.
    `Release: none — merge only`. No attribution line.
 4. `gh pr checks <url> --watch`. Red only on the test budget with `fail 0` →
    name it with the measurements in the final report, no rerun, go on. Any other
-   red → one `mypi_ask` with the literal output, options `Остановить`, `Проверить
-   снова`.
+   red → rerun the failed jobs (`gh run rerun --failed`), find the cause, fix it on
+   the flow branch; three attempts, each different; then a flow stop question with
+   the literal output.
 5. For every key except the epic: `$BIN/mp-task status <KEY> review "в потоке
    <name>, ждёт ручной проверки: <PR url>"`. Append `- PR: <url>`;
    `$BIN/mp-home-commit <CODE> "flow <name>: PR"`.
@@ -497,7 +509,9 @@ report.
    `subagent({ agent: "tester", task })` with «handover», the plans of all keys
    except the epic, the commit of the flow worktree's head, the stand document and
    the folder `<project home>/flows/<name>/` for the checklist. `handover` null or
-   a failure → a flow stop question with the literal answer. Append `- Стенд:
+   a failure → «On a blocker» (the cause, the handover again), unless the stand
+   needs the engineer's machine; then a flow stop question with the literal answer.
+   Append `- Стенд:
    <attach>; чек-лист <checklist>; снос: <teardown>`; `$BIN/mp-home-commit <CODE>
    "flow <name>: stand"`.
 2. One `mypi_ask`: question `Поток <name>: PR <url>. Стенд: <attach>. Чек-лист:
@@ -543,12 +557,13 @@ merge) → skip steps 1–3 and take the merge SHA as in step 3.
 1. `git -C <flow worktree> fetch -q origin`, `git -C <flow worktree> merge
    origin/<prTarget>`, never a rebase. Conflicts by the rule of `/mp-ship` step 2:
    read the neighbour's merged PR and the plans, keep both intents, never
-   `--ours`/`--theirs`; a hunk the plans cannot answer → one `mypi_ask` with the
-   hunk, options `Остановить`, `Решить в пользу <prTarget>`. When the merge moved
+   `--ours`/`--theirs`; a hunk the plans cannot answer is resolved toward
+   `<prTarget>` and named in the final report, as `/mp-ship` step 2 does. When the merge moved
    the head: the checks of «Finish» step 1 (red → a flow stop question). `git -C
    <flow worktree> push`.
-2. `gh pr checks <url> --watch --fail-fast`; red → one `mypi_ask` with the literal
-   output, options `Остановить`, `Проверить снова`.
+2. `gh pr checks <url> --watch --fail-fast`; red → rerun the failed jobs (`gh run
+   rerun --failed`), find the cause; three attempts, each different; then a flow
+   stop question with the literal output.
 3. `gh pr view <url> --json state --jq .state`: `MERGED` → no merge; otherwise
    `gh pr merge <url> --<mergeMethod>`. The merge SHA: `gh pr view <url> --json
    mergeCommit --jq .mergeCommit.oid`.
@@ -574,8 +589,8 @@ merge) → skip steps 1–3 and take the merge SHA as in step 3.
    процедуры — только мерж`; `$BIN/mp-home-commit <CODE> "flow <name>: no
    release"`; the report.
 2. Otherwise: a `- Релиз начат:` line without a later `- Релиз:` → one `mypi_ask`
-   with the procedure and what its done criterion shows now, options `Остановить`,
-   `Повторить релиз`. Else append `- Релиз начат: <YYYY-MM-DD HH:MM>, процедура
+   with the procedure and what its done criterion shows now, options `Повторить
+   релиз`, `Отложить релиз (PR слит, релиз позже)`. Else append `- Релиз начат: <YYYY-MM-DD HH:MM>, процедура
    <release>`; `$BIN/mp-home-commit <CODE> "flow <name>: release started"`, both
    before step 3.
 3. `git -C <base clone> fetch -q origin`. The base clone must be on `<prTarget>`
