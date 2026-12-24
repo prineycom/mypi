@@ -81,8 +81,10 @@ is created or pushed and before the flow score is written.
   (already merged into this flow — skipped; or the epic of «Subtasks»: a typed key
   in `review` whose `$BIN/mp-task subtasks <KEY>` is not empty and that has no
   `pr.md` naming this flow), or `merged` when the flow score has a `- Одобрено:`
-  or `- Смержено:` line (a resume inside «Ship» or before the release). Anything
-  else → stop before starting.
+  or `- Смержено:` line (a resume inside «Ship» or before the release), or `blocked`
+  with a reason (`$BIN/mp-task show <KEY>`) that starts `в потоке <name>:` — parked
+  by this run («Questions»): it resumes at its collected question in «Finish» step
+  3, not from «Per key». Anything else → stop before starting.
 - `$BIN/mp-task project <first KEY>` gives `checkoutPath`, `home` and `repository`;
   `checkoutPath` or `repository` `null` → say so and stop.
 - `$BIN/mp-task flow <first KEY>` gives the project's `integration` and `prTarget`;
@@ -106,7 +108,9 @@ the announced order and the skipped list of the flow score name it `<KEY> — э
 идут его подзадачи`.
 
 On resume a key already in the score's «Order» or «Skipped» keeps its place and is
-not asked about again; only a subtask that is in neither is decided as above.
+not asked about again; only a subtask that is in neither is decided as above. A
+subtask parked by this run (`blocked`, reason `в потоке <name>:`) is taken as it is,
+without the question.
 
 ## Order
 
@@ -434,8 +438,11 @@ memory or made up.
    items inside the plan's scope → the items and their evidence to the executor by
    resume, one review round, step 6, step 7, then `tester` again with the failed
    items. A failure that needs a decision, `openQuestions`, or `turns` over the
-   budget → park the key and ask at «Finish» step 3 one `mypi_ask` with the items,
-   options `Принять результат`, `Ещё самотест с бюджетом <N>`, `Исправить <…>`.
+   budget → park the key after its merge: `$BIN/mp-task status <KEY> blocked "в
+   потоке <name>: <what is needed>"`, its line stays unticked with ` — слит <flow
+   merge SHA>, отложен`; then the next key, and at «Finish» step 3 one `mypi_ask`
+   with the items, options `Принять результат`, `Ещё самотест с бюджетом <N>`,
+   `Исправить <…>`.
 9. **Record.** Tick the key's line (`- [ ]` → `- [x]`) and append ` — смержено
    <flow merge SHA>, ревью <status of the newest round> (<rounds> р.), самотест
    <passed>/<total> | не требуется`; `$BIN/mp-home-commit <CODE> "flow <name>: <KEY>
@@ -450,7 +457,9 @@ The flow lines of the score — `- Приёмка эпика:`, `- PR:`, `- Ст
 (`- Started:` or the flow line before it), never under «Order», «Skipped» or
 «Answers» and never at the end of the file; each is committed by its own `mp-home-commit` as soon as it is written,
 before the next step starts.
-On resume, unticked keys go first by «Per key»; then the newest of these lines
+On resume, unticked keys go first by «Per key», except the keys parked by this run
+(`blocked`, reason `в потоке <name>:`), which wait for their collected question at
+step 3; then the newest of these lines
 decides: none → step 1 here; `- Приёмка эпика:` → step 3 here (the acceptance is
 not run again); `- PR:` or `- Стоп:` → «The engineer's check» step 1;
 `- Стенд:` → its step 2; `- Замечания:` → step 1 here; `- Одобрено:` → «Ship»;
@@ -467,8 +476,9 @@ report.
    <criterion>`. No `<project home>/stand.md` → one `mypi_ask` with the criterion
    and, per option, its cost (what a stand needs prepared, how long it takes and
    whether it touches the engineer's machine) by «Where /flow waits for the
-   engineer», options `Подготовить стенд (<cost>)`, `Пропустить приёмку эпика`.
-   Otherwise
+   engineer», options `Подготовить стенд (<cost>)`, `Пропустить приёмку эпика`;
+   `Подготовить стенд` → prepare it by `docs/MANUAL-ACCEPTANCE.md`, then the tester
+   run below. Otherwise
    `subagent({ agent: "tester", task })` with the criterion as its only item, the
    commit of the flow worktree's head, the stand document, the epic's folder as
    the task folder and a budget of 40 model turns; write `acceptance.md` in the
@@ -481,8 +491,11 @@ report.
    `Принять результат`, `Исправить <subtask>`, `Ещё прогон`.
 3. **PR.** First the collected questions of the parked keys, one `mypi_ask` each; an
    answer that resumes a key runs it from its parked stage by «Per key», then step 1
-   again; `Отложить ключ` or a key still waiting stays `blocked` and is left out of
-   the PR title and body. `gh pr list --repo <repository> --head flow/<name> --state open --json
+   again; `Отложить ключ` or a key still waiting stays `blocked`. A key parked
+   before its flow merge is left out of the PR title and body; a key parked after
+   it (step 8 of «Execution of the key») keeps its merge and is named in the PR
+   title and body as «parked after merge» with its open question and what is
+   needed. `gh pr list --repo <repository> --head flow/<name> --state open --json
    url --jq '.[0].url // ""'`: a URL → that PR (the pushes have updated it);
    otherwise `gh pr create --repo <repository> --base <prTarget> --head
    flow/<name> --title "Flow <name>: <KEY>, <KEY>, …" --body "<body>"` — also for
@@ -499,8 +512,9 @@ report.
    red → rerun the failed jobs (`gh run rerun --failed`), find the cause, fix it on
    the flow branch; three attempts, each different; then a flow stop question with
    the literal output.
-5. For every key except the epic: `$BIN/mp-task status <KEY> review "в потоке
-   <name>, ждёт ручной проверки: <PR url>"`. Append `- PR: <url>`;
+5. For every key except the epic and the keys still parked: `$BIN/mp-task status
+   <KEY> review "в потоке <name>, ждёт ручной проверки: <PR url>"`. Append `- PR:
+   <url>`;
    `$BIN/mp-home-commit <CODE> "flow <name>: PR"`.
 
 ## The engineer's check
@@ -567,7 +581,8 @@ merge) → skip steps 1–3 and take the merge SHA as in step 3.
 3. `gh pr view <url> --json state --jq .state`: `MERGED` → no merge; otherwise
    `gh pr merge <url> --<mergeMethod>`. The merge SHA: `gh pr view <url> --json
    mergeCommit --jq .mergeCommit.oid`.
-4. For every key except the epic, in order, unless it is already `merged`:
+4. For every key except the epic and the keys still parked, in order, unless it is
+   already `merged`:
    `$BIN/mp-task status <KEY> merged "смержено в <prTarget>: <merge SHA>"`;
    `$BIN/mp-task progress <KEY> "Смержено: <PR url>" pr.md progress.md`.
 5. Clean up each key's worktree and part worktrees, then the flow worktree; a
@@ -590,7 +605,9 @@ merge) → skip steps 1–3 and take the merge SHA as in step 3.
    release"`; the report.
 2. Otherwise: a `- Релиз начат:` line without a later `- Релиз:` → one `mypi_ask`
    with the procedure and what its done criterion shows now, options `Повторить
-   релиз`, `Отложить релиз (PR слит, релиз позже)`. Else append `- Релиз начат: <YYYY-MM-DD HH:MM>, процедура
+   релиз`, `Отложить релиз (PR слит, релиз позже)`; `Отложить релиз` → append
+   `- Релиз: отложен инженером`, `$BIN/mp-home-commit <CODE> "flow <name>: release
+   postponed"`, the report. Else append `- Релиз начат: <YYYY-MM-DD HH:MM>, процедура
    <release>`; `$BIN/mp-home-commit <CODE> "flow <name>: release started"`, both
    before step 3.
 3. `git -C <base clone> fetch -q origin`. The base clone must be on `<prTarget>`
@@ -654,7 +671,8 @@ question is asked at once.
   interactive Pi session.
 
 The lead sets `blocked` itself when it parks a key; an answer resumes the key from its
-stage, `Отложить ключ` leaves it `blocked` and out of the PR.
+stage, `Отложить ключ` leaves it `blocked` and out of the PR, or named in it as
+«parked after merge» by «Finish» step 3.
 
 ## Never
 
