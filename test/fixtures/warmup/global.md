@@ -8,12 +8,6 @@
 
 Personal rule: answer in English.
 
-## Focus
-
-### Focus
-
-Current focus: ship the planner.
-
 ## Role: global
 
 ### Who you are and what you own

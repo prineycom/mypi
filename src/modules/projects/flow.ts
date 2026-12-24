@@ -12,7 +12,7 @@ export interface ProjectFlow {
 }
 
 export const DEFAULT_TASK_BRANCH = 'task/{KEY}-{slug}';
-export const DEFAULT_QUESTION_CHECK_THRESHOLD = 0.7;
+export const DEFAULT_QUESTION_CHECK_THRESHOLD = 1;
 
 const fields = ['integration', 'taskBranch', 'prTarget', 'mergeMethod', 'release', 'questionCheckThreshold'];
 const mergeMethods: readonly string[] = ['merge', 'squash', 'rebase'];

@@ -58,13 +58,13 @@ Without -s, notes are global.
 Capture creates a separate immutable inbox/*.md original, not a SQL copy; no BOM/CRLF
 stripping. It does not replace a task card or authorize execution. Notes never
 silently overwrite another note with the same topic. `warmup` prints
-Markdown, not JSON: personal instructions, the focus `planner/FOCUS.md` (global, omitted when absent), role, how to work in mypi, the knowledge entries of the level and its parents, then
+Markdown, not JSON: personal instructions, role, how to work in mypi, the knowledge entries of the level and its parents, then
 the project list (global), the organization's projects with their open tasks by status (organization),
 open tasks and a journal line with the count of the project's and its tasks' entries and the newest date (project), or task card, worktree and the task's last five journal entries (task); both name the `journal read` command that reads more.
 Without -s it uses the session's registered key, else MYPI_SCOPE, else global. Unknown keys, REQ tasks without a project
 and projects without a clone exit 1 with a JSON error. Over
 64 KiB the farthest entry is clipped first from its end with a line naming `context_read`
-and, in parentheses, `context read <path>`; the global focus is clipped after the entries, by the same rule; reports left out are counted with the
+and, in parentheses, `context read <path>`; reports left out are counted with the
 `events` call and `event list`. `--max-chars n` (1–21845) applies the same cut at n characters instead; the Claude Code hook uses 9500. `journal read` global remains global-only.
 `event list` prints the same rows as MCP `events`, newest first, and never marks them delivered.
 Task cards from task show and task list include worktreePath (null until a worktree is
@@ -115,7 +115,9 @@ journal read --all --type status_changed
 These are independent syntax examples, not a mandatory sequence. `task status` to `review`, `blocked`, `merged` or a terminal status also queues one `milestone` event (inbox, warmup) for the parent that last sent the task a message, else the project chat, unless the caller is that recipient itself (its registered key, else `MYPI_SCOPE`, as for `warmup`); milestones are never sent live. Tasks belong to a
 registered project; existing standalone REQ records remain readable. A parent task is a task of the same project, never the task itself and never one of its own subtasks (no cycles); `task parent` writes a `note` `Parent: <old|none> → <new|none>. <reason>` to the task's journal.
 
-`ask check` is the question check that runs before a question to the engineer. `--hook`
+`ask check` is the question check that runs before a question to the engineer; it is
+off by default and asks every question unless the key's project sets
+`questionCheckThreshold` below 1. `--hook`
 reads Claude's PreToolUse input for `AskUserQuestion` from stdin (`session_id`,
 `transcript_path`, `tool_use_id`, each question and its option labels) and takes no
 other option; it drops the label «Не понимаю вопрос — поясни» and the mark
@@ -124,15 +126,16 @@ own options and the first of them is the one taken. Without `--hook` it checks o
 question for Pi's `mypi_ask`: `--question`, `--options` as a JSON array taken as given,
 `--call` the tool call id, `--file` the Pi session file; the session is `--agent` with
 `--native-id`, else `CLAUDE_CODE_SESSION_ID` or `PI_SESSION_ID`. The order: a session
-without a key asks; `t` is the `questionCheckThreshold` of the key's project (`0.7`
-without a project); `t = 1` asks without calling Jev; a hard word in the question or an
+without a key asks; `t` is the `questionCheckThreshold` of the key's project (`1`, the
+default, for a project without the field and without a project); `t = 1` asks at once,
+without reading the card, the principles or the transcript and without calling Jev; a hard word in the question or an
 option (release, migration, data deletion, secrets, money, someone else's machine)
 asks; a question with fewer than two options asks; an input that looks like a secret
 asks, a task card that does so is left out; without an OpenRouter key (`OPENROUTER_API_KEY`,
 else `openrouter.key` in Pi's `auth.json`, a string or `!command`) it asks. Otherwise Jev
 (`typesafe/jev-1.14` on OpenRouter, one call, 15 s) rates the question with the home
 and project `vision.md`, the task's `source.md` (read only in a task session; an
-organization chat such as `tb-ff` sends an empty card and uses `0.7`), the engineer's
+organization chat such as `tb-ff` uses `1`, so it always asks), the engineer's
 last message and the agent's text before the question; it asks when `product_fork` > 1 − t or no noise sign
 (`answered`, `continue`, `implementation`, `obvious`) is above t. Claude's re-ask after
 the answer «Не понимаю вопрос — поясни» in the same turn is always asked, and so is every
@@ -153,7 +156,7 @@ nothing and exits 0. The key is never printed, logged or stored.
 `source` is `file` or `default`. Without the file: `integration` is the clone's
 `origin/HEAD` (read locally, no fetch), else `main`, and `main` without a clone;
 `taskBranch` `task/{KEY}-{slug}`, `prTarget` the integration branch, `mergeMethod`
-`merge`, `release` `null`, `questionCheckThreshold` `0.7`. Fields not in the file take the same defaults. The file
+`merge`, `release` `null`, `questionCheckThreshold` `1`. Fields not in the file take the same defaults. The file
 accepts exactly these fields; an unknown field, a wrong type, an invalid branch name,
 a template without `{KEY}` or with other placeholders, a merge method other than
 `merge`, `squash` or `rebase`, or a release that is neither an https URL nor a path
@@ -164,8 +167,8 @@ refused. Without the option it only reads. `--question-check-threshold <0..1>` (
 `flow.json` — the file is created when missing, other fields keep their values and
 order — and commits it in home as `Set questionCheckThreshold of <CODE> to <value>`;
 it does not push. An invalid existing file or a value outside 0–1 is refused and the
-file stays as it was. The threshold is the question check's `t` (`ask check`); `1`
-turns the check off for the project.
+file stays as it was. The threshold is the question check's `t` (`ask check`); `1`,
+the default, keeps the check off; a value below 1 turns it on for the project.
 
 `project relativize` prints the checkout and worktree paths stored absolute under this
 device's mypi root with the relative text they would get:

@@ -60,8 +60,9 @@ Read when: starting, configuring or diagnosing Claude Code or Pi in this checkou
   id> --question … --options <JSON> [--file <session>]` (20 s); on `{"ask":false,…}` it
   returns `{"answer","custom":false,"decidedBy":"question-check","reason"}` without the
   overlay, `herdr:blocked` or `journal add` (the CLI journaled it); a failure asks as
-  usual. The call right after «Не понимаю вопрос — поясни» skips the check, so the re-ask
-  is always shown. On interactive input that starts with `/`
+  usual. The call stays, but unless the project sets `questionCheckThreshold` below 1
+  the check answers `{"ask":true}` at once and Jev is not called. The call right after
+  «Не понимаю вопрос — поясни» skips the check, so the re-ask is always shown. On interactive input that starts with `/`
   or equals «принято» the delivering `session prompt` call gets `--command <text>`, which
   journals a `command`.
   On `agent_before_settle`, when the session has a file and a registered key and the
@@ -173,7 +174,9 @@ Read when: starting, configuring or diagnosing Claude Code or Pi in this checkou
   (10 s) and journals one `decision` per answered question with the full answer, except
   the answer «Не понимаю вопрос — поясни» (the Stop journal skips it too); the
   Stop journal skips a call it already recorded. The PreToolUse hook with the matcher
-  `AskUserQuestion` runs `mypi ask check --hook 2>/dev/null` (30 s): for a noise question
+  `AskUserQuestion` runs `mypi ask check --hook 2>/dev/null` (30 s). The hook stays, but
+  unless the project sets `questionCheckThreshold` below 1 the check prints nothing at
+  once and Jev is not called; with the check on, for a noise question
   it journals a `decision` (`by: question_check`) and answers `deny` with the
   recommended options, which the agent takes and lists as «решено без вас» or «принято без
   вас»; otherwise it prints nothing and the question is shown. The re-ask after «Не
