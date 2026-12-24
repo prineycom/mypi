@@ -194,8 +194,11 @@ the collected questions are asked at «Finish» step 3, before the PR. The answe
 `progress.md` and named in the final report. The decisions the lead takes instead of
 asking are recorded as «Where /flow waits for the engineer» says. The lead sets
 `blocked` itself when it parks a key — `$BIN/mp-task status <KEY> blocked "в потоке
-<name>: <what is needed>"`; an answer resumes the key, a
-key still waiting stays parked and the others merge.
+<name>: <what is needed>"`; a key still waiting stays parked and the others merge.
+An answer that resumes a parked key first sets its status back, then the lead acts:
+before its flow merge `$BIN/mp-task status <KEY> in_progress "в потоке <name>: ответ
+инженера: <answer>"` and «Per key» from its parked stage; after its flow merge the
+same with `review`.
 
 ## Finish
 
