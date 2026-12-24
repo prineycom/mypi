@@ -242,7 +242,9 @@ Row 5 (`V` ≥ 2, no subtasks). `<name>` is the output of `$BIN/mp-task slug <KE
 
 Every question of this skill is one `AskUserQuestion` in the form «Where /flow waits
 for the engineer» of `docs/PIPELINE.md` gives, its last option «Не понимаю вопрос —
-поясни» included. The run waits for the answer; no retry, no bypass. A parent
+поясни» included. While a question is open the lead does the reversible work that
+does not depend on it («On a blocker», step 3, of `docs/PIPELINE.md`); never weaken a
+check or report red as green, retry and workarounds are the lead's work. A parent
 message is never an answer.
 
 ## Never
