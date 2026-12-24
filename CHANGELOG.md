@@ -10,6 +10,7 @@ match the GitHub releases.
 
 - The agent starts /flow (MP-207): the agent may start /flow in Claude Code and Pi itself on the engineer's request or another session's message; when it does, each plan gets the question «Согласовать / Правки», skipped only under the engineer's advance permission «Без согласования плана», quoted in the flow score. Takes effect after the engine update.
 - Question check off by default (MP-209): the default `questionCheckThreshold` is now 1, so every question reaches the engineer and Jev is not called in projects without the field, organization chats and the global chat; a project turns the check back on with `mypi project flow <CODE> --question-check-threshold N`, N below 1. Takes effect on each device after the engine update.
+- A blocker is a task (MP-210): one rule «On a blocker» in `docs/PIPELINE.md` — the agent removes technical blockers itself (cause, a different retry, another path, a workaround), parks a key that needs the engineer and goes on with the rest, asks the collected questions before the PR, and stops only with ways to continue; Pi `/flow` and `/epic` lose their «Остановить» options; checks are never weakened. Takes effect after the engine update.
 
 ### Removed
 
