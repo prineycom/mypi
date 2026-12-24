@@ -1,6 +1,6 @@
 ---
 name: flow
-description: Run one or more tasks of one registered project through plan → do → review → checks, one task at a time, in an order the lead announces before the start; only decisions of the engineer's class go to the engineer through AskUserQuestion and the run waits for the answer, the rest the lead decides and lists as «принято без вас»; each task merges into one flow branch, one PR flow/<name> → the project's PR target at the end for the engineer's manual check. Triggered by "/flow <name> <KEY> [<KEY>…]".
+description: Run one or more tasks of one registered project through plan → do → review → checks, one task at a time, in an order the lead announces before the start; only decisions of the engineer's class go to the engineer through AskUserQuestion, collected while the run goes on by «On a blocker» of docs/PIPELINE.md, the rest the lead decides and lists as «принято без вас»; each task merges into one flow branch, one PR flow/<name> → the project's PR target at the end for the engineer's manual check. Triggered by "/flow <name> <KEY> [<KEY>…]".
 ---
 
 # /flow — tasks of one project into one branch, the engineer's decisions to the engineer
@@ -43,7 +43,10 @@ own Step 0 with the same key; the subtasks of `P-N` pass it by the same rule.
 - Every key exists and is `new`, `planning`, `in_progress` (resume) or `review`
   (already merged into this flow — skipped; or the epic of «Subtasks»: a typed
   key in `review` whose `$BIN/mp-task subtasks <KEY>` is not empty and that has no
-  `pr.md` naming this flow). Anything else → stop before starting.
+  `pr.md` naming this flow), or `blocked` with a reason (`$BIN/mp-task show <KEY>`)
+  that starts `в потоке <name>:` — parked by this run («Questions»): it resumes at
+  its collected question in «Finish» step 3, not from «Per key». Anything else →
+  stop before starting.
 - `$BIN/mp-task project <first KEY>` gives `checkoutPath`, `home` and `repository`;
   `checkoutPath` or `repository` `null` → say so and stop.
 - `$BIN/mp-task flow <first KEY>` gives the project's `integration` and `prTarget`;
@@ -58,7 +61,9 @@ its first occurrence stays. The status of each subtask decides by «Subtasks» o
 `docs/PIPELINE.md`: skipped, taken like a typed key, or one question — header
 `Подзадача`, options «Пропустить (рекомендую)» and «Включить», the reason from
 `$BIN/mp-task show <KEY>` in the question text. An included subtask gets
-`$BIN/mp-task status <KEY> planning "в потоке <name>: включена инженером"`.
+`$BIN/mp-task status <KEY> planning "в потоке <name>: включена инженером"`. A
+subtask parked by this run (`blocked`, reason `в потоке <name>:`) is taken as it is,
+without the question.
 
 A typed key in `review` that has subtasks and no `pr.md` naming this flow is the
 epic: it is not scouted, planned, executed or recorded, and the run never
@@ -74,12 +79,12 @@ each `source.md` (a key goes after the keys of this run it depends on): a stable
 topological reordering that never puts a parent before its subtasks. Then the files
 each card names — tasks touching the same files go one after another, the one the
 others build on first — where those constraints allow it. A cycle between the tree
-and «Связи» is a question to the engineer. Announce it in the chat: the keys in
+and «Связи»: take the tree's order and record it as «принято без вас». Announce it in the chat: the keys in
 order, a mark `подзадача <parent>` on each subtask, one line of reasoning per key,
 then on a line of its own the skipped subtasks with their status. Then go on
 without waiting for a confirmation. A dependency outside the run that is not
-`review`, `merged` or `done` is a question to the engineer before the start
-(wait for it, or go on and record it as `/do --force` does).
+`review`, `merged` or `done`: go on with a mark and record it as `/do --force` does
+(«On a blocker»).
 
 ## Flow branch
 
@@ -120,7 +125,9 @@ key is recorded in the flow score.
    already has `plan.html` (older task: `plan.md`) with `derive.json` with no open threads. Its forks of the
    engineer's class («Where /flow waits for the engineer», read against
    `home/vision.md`) go to the engineer one at a time through `AskUserQuestion`, the
-   recommendation first; no answer — no next step; the lead decides the others as
+   recommendation first; the fork holds its key: the lead goes on with the keys that
+   do not depend on it and asks the fork with the collected questions
+   («On a blocker», step 3); the lead decides the others as
    step 4 of the `plan` skill says. The engineer's answers go into the plan verbatim as
    decisions. An edit of the lead to a plan beyond the plan-writer's output is a
    question to the engineer or an explicit line in the final report. The plan of
@@ -159,36 +166,49 @@ key is recorded in the flow score.
    Herdr session, and only then removes the directory. A failure inside the plan's
    scope goes to the key's teammate: fix in the task worktree, one more review
    round, the checks, a new `--no-ff` merge into the flow worktree, the failed
-   items again. A failure that needs a decision is a question. A stand that would
+   items again. A failure that needs a decision parks the key after its merge
+   («Questions»): its line stays unticked and its question waits for «Finish» step
+   3. A stand that would
    exceed its model-turn or time budget is a question too, with the cost of each
    option by «Where /flow waits for the engineer».
 7. **Record.** Tick the key in the flow score with its merge SHA, the review
    verdict and the acceptance result; `$BIN/mp-home-commit <CODE> "flow <name>:
    <KEY> merged"`. The run writes no `progress` of its own: the flow score is its
    record («Journal» of `docs/PIPELINE.md`). Then shut the key's teammate down
-   (`SendMessage` «shut down»; `TaskStop` if it does not answer).
+   (`SendMessage` «shut down»; `TaskStop` if it does not answer). A parked key is
+   not ticked.
 
 Re-typing the same command resumes: it expands the subtasks again, and keys
-already in `review` for this flow are skipped. After a compaction — «Where /flow
+already in `review` for this flow are skipped; a key parked by this run waits for
+its collected question in «Finish» step 3. After a compaction — «Where /flow
 waits for the engineer».
 
 ## Questions
 
 Every stop listed in «Where /flow waits for the engineer» of `docs/PIPELINE.md` is
 one `AskUserQuestion` in the form that section gives (its last option «Не понимаю
-вопрос — поясни» included), the literal output or finding in the question text. The run waits for the answer; no retry,
-no bypass, no weakened check in its place. The answer is recorded in the key's
+вопрос — поясни» included), the literal output or finding in the question text. Never weaken a check or report
+red as green; retry, another path and workarounds are the lead's work
+(«On a blocker»). While a question is open the lead parks its key and goes on with the rest;
+the collected questions are asked at «Finish» step 3, before the PR. The answer is recorded in the key's
 `progress.md` and named in the final report. The decisions the lead takes instead of
-asking are recorded as «Where /flow waits for the engineer» says. `blocked` is set only when the
-engineer answers so; the run then stops, later keys stay untouched.
+asking are recorded as «Where /flow waits for the engineer» says. The lead sets
+`blocked` itself when it parks a key — `$BIN/mp-task status <KEY> blocked "в потоке
+<name>: <what is needed>"`; a key still waiting stays parked and the others merge.
+An answer that resumes a parked key first sets its status back, then the lead acts:
+before its flow merge `$BIN/mp-task status <KEY> in_progress "в потоке <name>: ответ
+инженера: <answer>"` and «Per key» from its parked stage; after its flow merge the
+same with `review`.
 
 ## Finish
 
 1. In the flow worktree: the project's checks (by «Checks» of `docs/PIPELINE.md`;
    when the project's instructions name none, the check commands of the plans of all
    keys except the epic, in order) once more on the assembled result (semantic
-   conflicts between tasks merge clean and only checks expose them). Red → a question with the
-   literal output; no PR until it is answered.
+   conflicts between tasks merge clean and only checks expose them). Red →
+   «On a blocker»: the fix through a `task-executor` teammate in the worktree of the key
+   whose files the output names, the checks again, at most three attempts, each
+   different; then a stop with ways forward; no PR while red.
 2. **Epic acceptance**, only when a typed key is the epic («Subtasks») and its
    research — `$($BIN/mp-task dir <EPIC>)/research.md` — has the line
    `**Приёмка эпика:** да: <criterion>`; no file, no such line or `нет` → no
@@ -204,7 +224,13 @@ engineer answers so; the run then stops, later keys stay untouched.
    round, the checks, a new `--no-ff` merge into the flow worktree, step 1
    again, the failed items again. A failure that needs a decision or an
    exceeded stand budget is a question.
-3. `gh pr create --repo <repository> --base <prTarget> --head flow/<name>` — also for
+3. First the collected questions of the parked keys, one `AskUserQuestion` each by
+   «Questions»; an answer that resumes a key runs it from its parked stage by «Per
+   key» and then step 1 again; a key still waiting stays `blocked`. A key parked
+   before its flow merge is left out of the PR; a key parked after it (step 6 of
+   «Per key») keeps its merge and is named in the PR title and body as «parked
+   after merge» with its open question and what is needed.
+   `gh pr create --repo <repository> --base <prTarget> --head flow/<name>` — also for
    one key — with title `Flow <name>: <KEY>, <KEY>, …` and a body listing per key:
    title, plan URL, review verdict, checks, live acceptance (or «not required»),
    the engineer's answers taken on the way; when a typed key is the epic, one line
@@ -214,9 +240,11 @@ engineer answers so; the run then stops, later keys stay untouched.
    `🤖 Generated with [Claude Code](https://claude.com/claude-code)`.
 4. `gh pr checks <url> --watch`. Red only on the test budget with `fail 0` →
    report it to the engineer with the measurements, no rerun loop. Any other red →
-   a question with the literal output.
-5. For every key except the epic: `$BIN/mp-task status <KEY> review "в потоке
-   <name>, ждёт ручной проверки: <PR url>"`. Append the PR URL to the flow score;
+   «On a blocker»: rerun the failed jobs (`gh run rerun --failed`), find the cause,
+   fix it on the flow branch; after three attempts, each different, a stop with ways
+   forward.
+5. For every key except the epic and the keys still parked: `$BIN/mp-task status
+   <KEY> review "в потоке <name>, ждёт ручной проверки: <PR url>"`. Append the PR URL to the flow score;
    `$BIN/mp-home-commit <CODE> "flow <name>: PR"`.
 6. Report: the PR URL, the keys in order with their review verdicts and acceptance,
    the epic acceptance result (when a typed key is the epic), open advice, the

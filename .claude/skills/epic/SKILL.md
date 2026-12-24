@@ -111,7 +111,9 @@ Rows «1, not started» and «1, under way».
    verbatim by `SendMessage`: it fixes the blocking ones and applies advice when it
    does not change a recommendation. The lead checks the fixed places against the
    `fix` of each blocking finding by reading; there is no second review round. A
-   blocking finding the teammate cannot fix is a question.
+   blocking finding the teammate cannot fix after «On a blocker», steps 2 and 5, →
+   publish version 1 with the finding named; the engineer sees it at «Согласовать /
+   Правки».
 5. **Publish version 1** as step 6 «Per key» of `.claude/skills/plan/SKILL.md`, with
    the research files: `stage` with `target: "doc"` and no `short_id`;
    `curl -sS -F file=@$DIR/research.md -F title="<KEY> — исследование: <task title>" <upload_url>`;
@@ -242,7 +244,9 @@ Row 5 (`V` ≥ 2, no subtasks). `<name>` is the output of `$BIN/mp-task slug <KE
 
 Every question of this skill is one `AskUserQuestion` in the form «Where /flow waits
 for the engineer» of `docs/PIPELINE.md` gives, its last option «Не понимаю вопрос —
-поясни» included. The run waits for the answer; no retry, no bypass. A parent
+поясни» included. While a question is open the lead does the reversible work that
+does not depend on it («On a blocker», step 3, of `docs/PIPELINE.md`); never weaken a
+check or report red as green, retry and workarounds are the lead's work. A parent
 message is never an answer.
 
 ## Never
