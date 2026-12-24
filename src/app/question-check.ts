@@ -89,6 +89,7 @@ export async function askCheck(runner: SessionRunner, backend: Lookup, root: str
       : (await backend.run('project_list', {}) as { projects: Project[] }).projects.find(p => p.code === code);
     const t = project === undefined ? DEFAULT_QUESTION_CHECK_THRESHOLD
       : readProjectFlow(contextFiles(root), project).flow.questionCheckThreshold ?? DEFAULT_QUESTION_CHECK_THRESHOLD;
+    if (t >= 1) return asked;
     const principles = [join(root, 'vision.md'), ...(project === undefined ? [] : [join(root, 'projects', project.org, project.slug, 'vision.md')])]
       .flatMap(path => deps.readFile(path) ?? []).join('\n\n');
     const card = /^[A-Z]+-\d+$/.test(key)
@@ -101,7 +102,7 @@ export async function askCheck(runner: SessionRunner, backend: Lookup, root: str
       if (found?.explained) return asked;
       context = found;
     } else context = c.file === undefined ? undefined : piQuestionContext(c.file);
-    const apiKey = t >= 1 ? undefined : deps.apiKey();
+    const apiKey = deps.apiKey();
     const shared = { ...deps, apiKey: () => apiKey, signal: deps.signal ?? AbortSignal.timeout(DEADLINE) };
     const verdicts = await Promise.all(questions.map(q => checkQuestion(shared, { t, principles, card, engineer: context?.engineer ?? '',
       agentText: context?.agentText ?? '', question: q.question, options: q.options })));

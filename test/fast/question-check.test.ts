@@ -283,6 +283,20 @@ test('an organization chat asks without the check: the default threshold is 1', 
   assert.deepEqual(lookups, []);
 });
 
+test('without flow.json the question is asked: no Jev call, no key read, no journal', async t => {
+  const root = home(t);
+  const { runner, backend, journal, lookups } = session('MP-7');
+  const { calls, deps } = jev(NOISE);
+  let keys = 0;
+  const apiKey = () => { keys++; return 'fake-key'; };
+  assert.equal(await askCheck(runner, backend, root, hook(hookText([{ question: 'Continue?', options: labels }], join(root, 'claude.jsonl'))),
+    { ...deps, apiKey, readFile }), '');
+  assert.deepEqual(await askCheck(runner, backend, root, { name: 'ask_check', agent: 'pi', nativeId: 'p1', question: 'Continue?', options: ['A', 'B'] },
+    { ...deps, apiKey, readFile }), { ask: true });
+  assert.deepEqual([calls.length, keys, journal.length], [0, 0, 0]);
+  assert.ok(!lookups.includes('task_show'));
+});
+
 test('the questions of one call share one key lookup and one deadline', async t => {
   const root = home(t, '{"questionCheckThreshold":0.7}');
   const { runner, backend, journal } = session('MP-7');
