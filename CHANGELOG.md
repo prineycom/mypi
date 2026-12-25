@@ -6,6 +6,10 @@ match the GitHub releases.
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-25
+
+Upgrading from v0.14.0: `git pull --ff-only`, install the locked dependencies and build; no migrations; reload or restart Claude Code and Pi sessions so they read the new skills, roles and prompts. The question check is now off by default (`questionCheckThreshold` 1) in projects without the field; a project that sets the field keeps its value.
+
 ### Changed
 
 - The agent starts /flow (MP-207): the agent may start /flow in Claude Code and Pi itself on the engineer's request or another session's message; when it does, each plan gets the question «Согласовать / Правки», skipped only under the engineer's advance permission «Без согласования плана», quoted in the flow score. Takes effect after the engine update.
