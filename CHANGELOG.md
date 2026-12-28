@@ -6,6 +6,14 @@ match the GitHub releases.
 
 ## [Unreleased]
 
+## [0.15.1] - 2026-12-29
+
+Upgrading from v0.15.0: run `git pull --ff-only`, install the locked dependencies and rebuild. Update the server and all devices together, restart `mypi serve` and reload or restart Pi. No migrations are needed.
+
+### Fixed
+
+- Pi loads `/flow` again (MP-212, #112). An unescaped apostrophe in the skill description made its YAML header invalid. The fast suite now parses every skill header with the same YAML parser as Pi.
+
 ## [0.15.0] - 2026-12-25
 
 Upgrading from v0.14.0: `git pull --ff-only`, install the locked dependencies and build; no migrations; reload or restart Claude Code and Pi sessions so they read the new skills, roles and prompts. The question check is now off by default (`questionCheckThreshold` 1) in projects without the field; a project that sets the field keeps its value.
