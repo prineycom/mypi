@@ -62,7 +62,7 @@ export interface AskTool {
     Promise<{ content: { type: 'text'; text: string }[]; details: AskDetails; isError?: boolean }>;
 }
 
-const OWN_WORD = 'Своё слово';
+const OWN_ANSWER = 'Свой ответ';
 const EXPLAIN = 'Не понимаю вопрос — поясни';
 
 const KEYBINDINGS = [
@@ -266,7 +266,7 @@ function askComponent(question: string, list: string[], assistantText: string | 
           const start = Math.min(Math.max(0, editorLines.length - space), Math.max(0, cursorLine - Math.floor(space / 2)));
           const questionSpace = space - editorLines.length;
           if (questionSpace > 0) out.push(...wrapQuestion(question, width).slice(0, questionSpace).map(line => fit(line, width)));
-          if (title) out.push(theme.fg('accent', theme.bold(fit(OWN_WORD, width))));
+          if (title) out.push(theme.fg('accent', theme.bold(fit(OWN_ANSWER, width))));
           out.push(...editorLines.slice(start, start + space));
           if (hint) {
             const full = 'Esc к списку · Alt+M агент';
@@ -387,7 +387,7 @@ export function registerAsk(pi: { registerTool(tool: AskTool): void; events?: As
   pi.registerTool({
     name: 'mypi_ask',
     label: 'mypi ask',
-    description: 'Ask the engineer one question and wait for the answer. options: 2–4 short labels, the recommended one first; the tool marks it «(рекомендую)» and adds «Не понимаю вопрос — поясни» and «Своё слово» for a typed answer. Write question as short paragraphs separated by a blank line: the facts first, then one line of reasoning per option; the engineer may read it on a phone-sized screen. Returns {"answer","custom"}; {"answer":null,"explain":true} when the engineer does not understand the question — not an answer and not a cancel: record nothing and call mypi_ask again for the same decision with the same options, the question rewritten in plain words: the context, each term explained, what each option leads to for the engineer, and the recommendation; {"answer":null,"cancelled":true} when the engineer cancels — then stop; record no answer to it. Only when the project turns the question check on (questionCheckThreshold below 1 in flow.json), a noise question may return without asking: {answer, custom:false, decidedBy:"question-check", reason} — proceed with that answer and list it as «решено без вас» or «принято без вас» (docs/PIPELINE.md); the re-ask after explain is always shown.',
+    description: 'Ask the engineer one question and wait for the answer. options: 2–4 short labels, the recommended one first; the tool marks it «(рекомендую)» and adds «Не понимаю вопрос — поясни» and «Свой ответ» for a typed answer. Write question as short paragraphs separated by a blank line: the facts first, then one line of reasoning per option; the engineer may read it on a phone-sized screen. Returns {"answer","custom"}; {"answer":null,"explain":true} when the engineer does not understand the question — not an answer and not a cancel: record nothing and call mypi_ask again for the same decision with the same options, the question rewritten in plain words: the context, each term explained, what each option leads to for the engineer, and the recommendation; {"answer":null,"cancelled":true} when the engineer cancels — then stop; record no answer to it. Only when the project turns the question check on (questionCheckThreshold below 1 in flow.json), a noise question may return without asking: {answer, custom:false, decidedBy:"question-check", reason} — proceed with that answer and list it as «решено без вас» or «принято без вас» (docs/PIPELINE.md); the re-ask after explain is always shown.',
     parameters: {
       type: 'object',
       properties: {
@@ -413,12 +413,23 @@ export function registerAsk(pi: { registerTool(tool: AskTool): void; events?: As
       const blocked = (data: { active: true; label: string } | { active: false }) => pi.events?.emit('herdr:blocked', data);
       blocked({ active: true, label: 'mypi_ask' });
       try {
-        const list = [params.options[0] + ' (рекомендую)', ...params.options.slice(1), EXPLAIN, OWN_WORD];
+        const list = [params.options[0] + ' (рекомендую)', ...params.options.slice(1), EXPLAIN, OWN_ANSWER];
         const cancelled = done({ answer: null, cancelled: true });
         const choose = async (): Promise<AskChoice> => {
           if (ctx.mode !== 'tui' || typeof ctx.ui.custom !== 'function') {
-            const choice = await ctx.ui.select(params.question, list, { signal });
-            return choice === undefined ? undefined : list.indexOf(choice);
+            const unique = new Set(list.slice(0, -2).filter(label => list.indexOf(label) === list.lastIndexOf(label)));
+            const reserved = new Set([...unique, EXPLAIN, OWN_ANSWER]);
+            const labels = list.map((label, index) => {
+              if (index >= params.options.length || unique.has(label)) return label;
+              let number = index + 1;
+              let display = `${label} (вариант ${number})`;
+              while (reserved.has(display)) display = `${label} (вариант ${++number})`;
+              reserved.add(display);
+              return display;
+            });
+            const choice = await ctx.ui.select(params.question, labels, { signal });
+            const index = choice === undefined ? -1 : labels.indexOf(choice);
+            return index < 0 ? undefined : index;
           }
           if (signal.aborted) return undefined;
           let branch: readonly unknown[];
@@ -447,7 +458,7 @@ export function registerAsk(pi: { registerTool(tool: AskTool): void; events?: As
           return done({ answer: null, explain: true });
         }
         if (index === list.length - 1) {
-          const typed = typeof choice === 'object' ? choice.typed : (await ctx.ui.input(OWN_WORD + ':', undefined, { signal }))?.trim();
+          const typed = typeof choice === 'object' ? choice.typed : (await ctx.ui.input(OWN_ANSWER + ':', undefined, { signal }))?.trim();
           if (!typed) return cancelled;
           await onAnswer?.({ question: params.question, options: params.options, answer: typed }).catch(() => undefined);
           return done({ answer: typed, custom: true });
