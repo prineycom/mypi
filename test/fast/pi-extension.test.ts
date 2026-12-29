@@ -1,11 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import type { TestContext } from 'node:test';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { CODEMODE_GUIDELINE, install, isEscape } from '../../.pi/extensions/mypi-lib/install.js';
+import { CODEMODE_GUIDELINE, editDraftFile, install, isEscape } from '../../.pi/extensions/mypi-lib/install.js';
 import type { RunCli } from '../../.pi/extensions/mypi-lib/install.js';
 import { cellWidth, wrapQuestion } from '../../.pi/extensions/mypi-lib/ask.js';
 import { runtimeDir } from '../../.pi/extensions/mypi-lib/runtime-dir.js';
@@ -34,6 +34,7 @@ function stub() {
   const state = { id: 's1', key: 'global', idle: true, name: undefined as string | undefined, file: undefined as string | undefined, header: null as { parentSession?: string } | null, leaf: null as string | null,
     result: (_command: string, args: string[]): unknown => args[1] === 'session' ? registration() : { code: 0, killed: false, stdout: '', stderr: '' } };
   const api = {
+    getSettings() { return { externalEditor: 'configured -f' }; },
     on(name: string, handler: (event: any, ctx: any) => Promise<unknown> | unknown) { handlers.set(name, handler); },
     registerMcpServer(name: string, config: unknown) { servers.push({ name, config }); },
     unregisterMcpServer(name: string) { removed.push(name); },
@@ -1726,6 +1727,54 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
   assert.equal(abortedReading.seen.finishes, 1);
   assert.deepEqual(abortedReading.emits(), pair);
   assert.deepEqual(pi.calls.slice(beforeAbort).map(call => (call[1] as string[]).slice(1, 3)), [['ask', 'check']]);
+});
+
+test('pi extension external editor preserves unchanged draft bytes and cleans up its private file', async () => {
+  const draft = '# Отчёт\n\n\tЧерновик\n\n';
+  const changed = '# Новый отчёт\r\n\r\n  Только лог\r\n\r\n';
+  const settings = stub().api as { getSettings(): { externalEditor: string } };
+  for (const { configured, visual, editor, command, flags = [], change, expected, error, abort = false } of [
+    { configured: settings.getSettings().externalEditor, visual: 'visual', editor: 'editor', command: 'configured', flags: ['-f'] },
+    { configured: ' ', visual: 'visual', editor: 'editor', command: 'visual', change: (path: string) => {
+      writeFileSync(path + '.new', changed);
+      renameSync(path + '.new', path);
+    }, expected: '# Новый отчёт\r\n\r\n  Только лог\r\n' },
+    { visual: '', editor: 'editor -f', command: 'editor', flags: ['-f'], change: (path: string) => writeFileSync(path, ''), expected: '' },
+    { command: 'nano', change: (path: string) => { writeFileSync(path, changed); throw new Error('editor failed'); }, error: /editor failed/ },
+    { command: 'nano', abort: true, change: (path: string) => writeFileSync(path, changed), error: { name: 'AbortError' } },
+    { command: 'nano', change: (path: string) => rmSync(path), error: { code: 'ENOENT' } },
+    { command: 'nano', change: (path: string) => {
+      renameSync(path, path + '.old');
+      symlinkSync(path + '.old', path);
+    }, error: { code: 'ELOOP' } },
+    { command: 'nano', change: (path: string) => { rmSync(path); mkdirSync(path); }, error: /regular file/ },
+    { command: 'nano', change: (path: string) => writeFileSync(path, Buffer.from([0xff])), error: { code: 'ERR_ENCODING_INVALID_ENCODED_DATA' } },
+  ]) {
+    const controller = new AbortController();
+    let path: string | undefined;
+    let launches = 0;
+    const result = editDraftFile(draft, controller.signal, configured, visual, editor, async (program, args, signal) => {
+      launches++;
+      path = args.at(-1);
+      assert.ok(path !== undefined && isAbsolute(path));
+      assert.equal(program, command);
+      assert.deepEqual(args, [...flags, join(dirname(path), 'prompt.md')]);
+      assert.equal(signal, controller.signal);
+      assert.equal(statSync(dirname(path)).mode & 0o777, 0o700);
+      assert.equal(statSync(path).mode & 0o777, 0o600);
+      assert.deepEqual(readFileSync(path), Buffer.from(draft, 'utf8'));
+      change?.(path);
+      if (abort) controller.abort();
+    });
+    if (error) await assert.rejects(result, error);
+    else assert.equal(await result, expected);
+    assert.equal(launches, 1, `expected exactly one launch for ${command}`);
+    assert.ok(path !== undefined);
+    assert.equal(existsSync(path), false);
+    assert.equal(existsSync(dirname(path)), false);
+  }
+  await assert.rejects(editDraftFile(draft, AbortSignal.abort(), undefined, undefined, undefined,
+    async () => assert.fail('launched after abort')), { name: 'AbortError' });
 });
 
 test('pi extension /open suggests keys of the session\'s project from the CLI', async () => {
