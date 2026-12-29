@@ -235,16 +235,18 @@ function questionParts(question: string): QuestionPart[] {
             let first = targetStart;
             while (/[^\S\n\u2028\u2029]|[\x00-\x09\x0b-\x1f\x7f-\x9f]/u.test(source[first] ?? '')) first++;
             next = endOfWord(first);
-          } else next = targetEnd + 1;
+            continue;
+          }
           const label = source.slice(start + 1, labelEnd);
           const text = clean(label);
-          const target = targetEnd !== undefined && targetStart === labelEnd + 2 && text.trim() && !/[\[\]]/.test(label)
+          const target = targetStart === labelEnd + 2 && text.trim() && !/[\[\]]/.test(label)
             ? urlTarget(source.slice(targetStart, targetEnd)) : undefined;
           if (target) {
             addText(source.slice(from, start));
             parts.push({ text, target });
-            from = targetEnd! + 1;
-          }
+            from = targetEnd + 1;
+            next = afterLink(from, source.slice(token, start).replaceAll('\t', ''));
+          } else next = endOfWord(targetEnd + 1);
           continue;
         }
       }

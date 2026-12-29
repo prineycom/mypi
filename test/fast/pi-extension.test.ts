@@ -890,13 +890,30 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
       'Сравнить («\x1b]8;;https://a.test/a\x07https://a.test/a\x1b]8;;\x07» или «\x1b]8;;https://b.test/b\x07https://b.test/b\x1b]8;;\x07»)?',
       '((\x1b]8;;https://a.test/a\x07https://a.test/a\x1b]8;;\x07)/(\x1b]8;;https://b.test/b\x07https://b.test/b\x1b]8;;\x07))',
     ]],
+    ['Сравнить «https://a.test/a»/(«https://b.test/b»)?\n«https://a.test/a»/[Сводка](https://b.test/b)\n[Сводка](https://a.test/a)/«https://b.test/b»', [
+      'Сравнить «\x1b]8;;https://a.test/a\x07https://a.test/a\x1b]8;;\x07»/(«\x1b]8;;https://b.test/b\x07https://b.test/b\x1b]8;;\x07»)?',
+      '«\x1b]8;;https://a.test/a\x07https://a.test/a\x1b]8;;\x07»/\x1b]8;;https://b.test/b\x07Сводка\x1b]8;;\x07',
+      '\x1b]8;;https://a.test/a\x07Сводка\x1b]8;;\x07/«\x1b]8;;https://b.test/b\x07https://b.test/b\x1b]8;;\x07»',
+    ]],
+    ['("[Сводка](https://a.test/a)")"https://b.test/b"', [
+      '("\x1b]8;;https://a.test/a\x07Сводка\x1b]8;;\x07")"\x1b]8;;https://b.test/b\x07https://b.test/b\x1b]8;;\x07"',
+    ]],
+    ['«[Сводка: отчёт](https://a.test/a)»/(«https://[::1]/a(b)?q=a%2Fb#tail?»)?', [
+      '«\x1b]8;;https://a.test/a\x07Сводка:\x1b]8;;\x07',
+      '\x1b]8;;https://a.test/a\x07отчёт\x1b]8;;\x07»/(«\x1b]8;;https://[::1]/a(b)?q=a%2Fb#tail?\x07https://[::1]/a(b)?q=a%2Fb#tail\x1b]8;;\x07',
+      '\x1b]8;;https://[::1]/a(b)?q=a%2Fb#tail?\x07?\x1b]8;;\x07»)?',
+    ], 40],
     ['«https://example.test/\x07a»/«https://hidden.test/» https://valid.test/', [
       '«https://example.test/a»/«https://hidden.test/» \x1b]8;;https://valid.test/\x07https://valid.test/\x1b]8;;\x07',
     ]],
+    ['[Сводка](https://a.test/a)/«https://bad.test/\x07path»/[Скрыто](https://hidden.test/) https://b.test/b\n[Битая](https://bad.test/\x07path)[Скрыто](https://hidden.test/) https://b.test/b', [
+      '\x1b]8;;https://a.test/a\x07Сводка\x1b]8;;\x07/«https://bad.test/path»/[Скрыто](https://hidden.test/) \x1b]8;;https://b.test/b\x07https://b.test/b\x1b]8;;\x07',
+      '[Битая](https://bad.test/path)[Скрыто](https://hidden.test/) \x1b]8;;https://b.test/b\x07https://b.test/b\x1b]8;;\x07',
+    ]],
   ] as const;
   const structuralFrames = [];
-  for (const [question] of structural) {
-    const panel = open(question, 20, 96);
+  for (const [question, , width = 96] of structural) {
+    const panel = open(question, 20, width);
     structuralFrames.push(panel.render());
     panel.keys('tui.select.cancel');
     assert.deepEqual((await panel.result).details, { answer: null, cancelled: true });
