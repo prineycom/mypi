@@ -13,7 +13,7 @@ export interface AskComponent { render(width: number): string[]; handleInput?(da
 export interface AskContext {
   hasUI: boolean;
   mode?: string;
-  sessionManager?: { getSessionFile(): string | undefined };
+  sessionManager?: { getSessionFile(): string | undefined; getBranch?(): readonly unknown[] };
   ui: {
     select(title: string, options: string[], opts?: { signal?: AbortSignal }): Promise<string | undefined>;
     input(title: string, placeholder?: string, opts?: { signal?: AbortSignal }): Promise<string | undefined>;
@@ -70,6 +70,25 @@ function clean(text: string): string {
   return text.replace(/\x1b\[[0-9;?]*[ -\/]*[@-~]|\x1b\][^\x07\x1b]*(\x07|\x1b\\)|\x1b./g, '').replace(/\t/g, '  ').replace(/[\x00-\x09\x0b-\x1f\x7f]/g, '');
 }
 
+function lastAssistantText(branch: readonly unknown[], toolCallId: string): string | undefined {
+  for (let i = branch.length - 1; i >= 0; i--) {
+    const entry = branch[i];
+    if (!entry || typeof entry !== 'object' || !('type' in entry) || entry.type !== 'message' || !('message' in entry)) continue;
+    const message = entry.message;
+    if (!message || typeof message !== 'object' || !('role' in message) || message.role !== 'assistant'
+      || !('content' in message) || !Array.isArray(message.content)) continue;
+    const parts: string[] = [];
+    for (const block of message.content as readonly unknown[]) {
+      if (!block || typeof block !== 'object' || !('type' in block)) continue;
+      if (block.type === 'toolCall' && 'id' in block && block.id === toolCallId) break;
+      if (block.type === 'text' && 'text' in block && typeof block.text === 'string') parts.push(block.text);
+    }
+    const text = clean(parts.join('\n'));
+    if (text.trim()) return text;
+  }
+  return undefined;
+}
+
 function chop(text: string, width: number): string[] {
   const chunks: string[] = [];
   let chunk = '';
@@ -113,7 +132,8 @@ function fit(text: string, width: number): string {
   return width < 1 ? '' : out + '…';
 }
 
-function askComponent(question: string, list: string[], tui: AskTui, theme: AskTheme, kb: AskKeybindings, done: (value: string | undefined) => void): AskComponent {
+function askComponent(question: string, list: string[], assistantText: string | undefined, tui: AskTui, theme: AskTheme, kb: AskKeybindings,
+  done: (value: string | undefined) => void): AskComponent {
   let cursor = 0, offset = 0, win = 0, lastOffset = 0;
   let cachedWidth: number | undefined, cachedRows: number | undefined, cachedLines: string[] | undefined;
   const invalidate = () => { cachedWidth = undefined; cachedRows = undefined; cachedLines = undefined; };
@@ -160,7 +180,14 @@ function askComponent(question: string, list: string[], tui: AskTui, theme: AskT
           out.push(selected ? theme.fg('accent', width === 1 ? '›' : line) : line);
         }
       }
-      if (hint) out.push(dim(fit('↑↓ выбор · ←→ текст · Enter · Esc' + (arrows ? ` · ${arrows}` : ''), width)));
+      if (hint) {
+        if (assistantText === undefined) out.push(dim(fit('↑↓ выбор · ←→ текст · Enter · Esc' + (arrows ? ` · ${arrows}` : ''), width)));
+        else {
+          const suffix = arrows ? ` ${arrows}` : '';
+          const full = '↑↓ выбор ←→ текст Enter Esc Tab агент' + suffix;
+          out.push(dim(fit(cellWidth(full) <= width ? full : '↑↓ ←→ Enter Esc Tab' + suffix, width)));
+        }
+      }
       cachedWidth = width;
       cachedRows = rows;
       cachedLines = out;
@@ -219,6 +246,8 @@ export function registerAsk(pi: { registerTool(tool: AskTool): void; events?: As
         const choose = async (): Promise<string | undefined> => {
           if (ctx.mode !== 'tui' || typeof ctx.ui.custom !== 'function') return ctx.ui.select(params.question, list, { signal });
           if (signal.aborted) return undefined;
+          let assistantText: string | undefined;
+          try { assistantText = lastAssistantText(ctx.sessionManager?.getBranch?.() ?? [], toolCallId); } catch {}
           return ctx.ui.custom<string | undefined>((tui, theme, kb, finish) => {
             let finished = false;
             const close = (value: string | undefined) => {
@@ -229,7 +258,7 @@ export function registerAsk(pi: { registerTool(tool: AskTool): void; events?: As
             };
             const abort = () => close(undefined);
             signal.addEventListener('abort', abort, { once: true });
-            return askComponent(params.question, list, tui, theme, kb, close);
+            return askComponent(params.question, list, assistantText, tui, theme, kb, close);
           }, { blocked: { kind: 'question', message: 'mypi_ask' } });
         };
         const choice = await choose();

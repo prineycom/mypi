@@ -495,15 +495,19 @@ test('pi extension mypi_ask returns a noise question without asking and asks whe
   pi.state.result = (command, args) => args[1] === 'ask' ? check : registration(command, args);
   const tool = pi.tools.get('mypi_ask');
   const shown: string[] = [];
-  const ctx = { hasUI: true, ui: { async select() { shown.push('select'); return 'B'; }, async input() { shown.push('input'); return undefined; },
+  let branchReads = 0;
+  const ctx = { hasUI: true, mode: 'tui', sessionManager: { getSessionFile: () => undefined, getBranch() { branchReads++; return []; } },
+    ui: { async select() { shown.push('select'); return 'B'; }, async input() { shown.push('input'); return undefined; },
     async custom() { shown.push('custom'); return 'B'; } } };
   const emitted = pi.emits.length;
   const before = pi.calls.length;
   const result = await tool.execute('call-2', { question: 'Go on?', options: ['A', 'B'] }, new AbortController().signal, undefined, ctx);
   assert.deepEqual(result.details, { answer: 'A', custom: false, decidedBy: 'question-check', reason: 'r' });
   assert.deepEqual(shown, []);
+  assert.equal(branchReads, 0);
   assert.equal(pi.emits.length, emitted);
   assert.deepEqual(pi.calls.slice(before).map(call => (call[1] as string[]).slice(1, 3)), [['ask', 'check']]);
+  ctx.mode = 'rpc';
   check = { code: 1, killed: false, stdout: '', stderr: 'failed' };
   assert.deepEqual((await tool.execute('call-3', { question: 'Go on?', options: ['A', 'B'] }, new AbortController().signal, undefined, ctx)).details,
     { answer: 'B', custom: false });
@@ -711,12 +715,17 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
   const pi = stub();
   install(pi.api, root, serve, undefined);
   const tool = pi.tools.get('mypi_ask');
-  const open = (question: string, rows = 20, columns = 40, mode = 'tui', answers: (string | undefined)[] = [], preAborted = false, options = ['A', 'B']) => {
+  const open = (question: string, rows = 20, columns = 40, mode = 'tui', answers: (string | undefined)[] = [], preAborted = false, options = ['A', 'B'],
+    sessionManager?: { getSessionFile(): string | undefined; getBranch?(): readonly unknown[] }) => {
     const inputs: unknown[][] = [], selects: unknown[][] = [];
-    const seen: { opts?: unknown; renders: number; customs: number; finishes: number; component?: any } = { renders: 0, customs: 0, finishes: 0 };
+    const seen: { opts?: unknown; renders: number; customs: number; finishes: number; reads: number; component?: any } =
+      { renders: 0, customs: 0, finishes: 0, reads: 0 };
     const controller = new AbortController();
     const terminal = { rows, columns };
-    const ctx = { hasUI: true, mode, ui: {
+    const ctx = { hasUI: true, mode, sessionManager: sessionManager && {
+      getSessionFile: () => sessionManager.getSessionFile(),
+      getBranch: sessionManager.getBranch && (() => { seen.reads++; return sessionManager.getBranch!(); }),
+    }, ui: {
       custom(factory: any, opts: unknown) {
         seen.customs++;
         seen.opts = opts;
@@ -737,6 +746,13 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
     return { result, inputs, selects, seen, controller, keys, emits, terminal, render: (width = terminal.columns) => seen.component.render(width) as string[] };
   };
   const hint = '↑↓ выбор · ←→ текст · Enter · Esc';
+  const contextHint = '↑↓ выбор ←→ текст Enter Esc Tab агент';
+  const text = (text: string) => ({ type: 'text', text });
+  const message = (role: string, ...content: unknown[]) => ({ type: 'message', message: { role, content } });
+  const call = { type: 'toolCall', id: 'call-1', name: 'mypi_ask', arguments: { question: 'CALL_ARGUMENT' } };
+  const previous = message('assistant', text('Previous explanation.'));
+  const toolResult = message('toolResult', text('TOOL_OUTPUT'));
+  const branch = (...entries: unknown[]) => ({ getSessionFile: () => undefined, getBranch: () => entries });
   const choices = ['A (рекомендую)', 'B', 'Не понимаю вопрос — поясни', 'Своё слово'];
   const tail = (cursor: number, labels = choices) => labels.map((label, index) => (index === cursor ? '› ' : '  ') + label);
   const within = (lines: string[], rows: number, width = 40) => {
@@ -755,6 +771,24 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
   assert.deepEqual((await short.result).details, { answer: 'A', custom: false });
   assert.equal(short.seen.finishes, 1);
   assert.deepEqual(short.emits(), pair);
+  for (const [manager, hasText, reads] of [
+    [branch(previous, message('assistant', text('Current explanation.'), call), toolResult), true, 1],
+    [branch(previous, message('assistant', text('\x1b[31m  '), call, text('AFTER_CALL')), toolResult), true, 1],
+    [branch(toolResult), false, 1],
+    [branch(), false, 1],
+    [{ getSessionFile: () => undefined, getBranch() { throw new Error('unavailable'); } }, false, 1],
+    [{ getSessionFile: () => undefined }, false, 0],
+  ] as const) {
+    const panel = open('Факт один.\n\nФакт два.', 20, 40, 'tui', [], false, undefined, manager);
+    assert.equal(panel.seen.reads, reads);
+    const frame = [...shortLines.slice(0, -1), hasText ? contextHint : hint];
+    assert.deepEqual(panel.render(), frame);
+    panel.seen.component.invalidate();
+    assert.deepEqual(panel.render(), frame);
+    assert.equal(panel.seen.reads, reads);
+    panel.keys('tui.select.cancel');
+    assert.deepEqual((await panel.result).details, { answer: null, cancelled: true });
+  }
   const blankSeparators = open('Q?\n\n', 12);
   const blankFrame = blankSeparators.render();
   within(blankFrame, 8);
@@ -905,11 +939,13 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
   assert.deepEqual((await aborted.result).details, { answer: null, cancelled: true });
   assert.equal(aborted.seen.finishes, 1);
   assert.deepEqual(aborted.emits(), pair);
-  const preAborted = open('Q?', 20, 40, 'tui', [], true);
+  const preAborted = open('Q?', 20, 40, 'tui', [], true, undefined, branch(previous));
   assert.deepEqual((await preAborted.result).details, { answer: null, cancelled: true });
   assert.equal(preAborted.seen.customs, 0);
+  assert.equal(preAborted.seen.reads, 0);
   assert.deepEqual(preAborted.emits(), pair);
-  const rpc = open('Q?', 20, 40, 'rpc', ['B']);
+  const rpc = open('Q?', 20, 40, 'rpc', ['B'], false, undefined, branch(previous));
+  assert.equal(rpc.seen.reads, 0);
   assert.deepEqual((await rpc.result).details, { answer: 'B', custom: false });
   assert.deepEqual(rpc.selects, [['Q?', ['A (рекомендую)', 'B', 'Не понимаю вопрос — поясни', 'Своё слово'], { signal: rpc.controller.signal }]]);
   assert.equal(rpc.seen.customs, 0);
