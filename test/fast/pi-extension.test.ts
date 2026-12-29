@@ -790,6 +790,12 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
     assert.deepEqual((await panel.result).details, { answer: null, cancelled: true });
   }
   const tab = 'tui.input.tab', escape = 'tui.select.cancel', enter = 'tui.select.confirm';
+  const malformed = open('Q?', 20, 40, 'tui', [], false, undefined,
+    branch({ type: 'message', get message() { throw new Error('unreadable entry'); } }));
+  if (malformed.seen.customs) malformed.keys(escape);
+  await assert.rejects(malformed.result, /unreadable entry/);
+  assert.equal(malformed.seen.customs, 0);
+  assert.deepEqual(malformed.emits(), pair);
   const messageTitle = 'Последнее сообщение агента', messageHint = '↑↓ PgUp/PgDn · Esc к списку';
   const current = message('assistant', text('\tFirst reason.\x1b[31m'),
     { type: 'thinking', thinking: 'PRIVATE_THINKING', thinkingSignature: 'PRIVATE_SIGNATURE' },
@@ -850,6 +856,24 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
     blankSeparators.keys(escape);
     assert.deepEqual((await blankSeparators.result).details, { answer: null, cancelled: true });
   }
+  const burst = open('Q?', 20, 40, 'tui', [], false, undefined, messageBranch);
+  burst.render();
+  burst.keys(tab, 'tui.select.pageDown');
+  const firstReaderPage = burst.render();
+  burst.keys(escape);
+  burst.terminal.rows = 8;
+  burst.render();
+  burst.keys(tab, 'tui.select.pageDown');
+  assert.deepEqual([firstReaderPage, burst.render()], [
+    [messageTitle, ...messageLines.slice(11, 22), messageHint],
+    [messageTitle, ...messageLines.slice(4, 8), messageHint],
+  ]);
+  burst.keys('tui.select.pageUp', 'tui.select.pageUp', 'tui.select.down');
+  assert.deepEqual(burst.render(), [messageTitle, ...messageLines.slice(1, 5), messageHint]);
+  burst.keys('tui.select.pageDown', escape, tab);
+  assert.deepEqual(burst.render(), [messageTitle, ...messageLines.slice(0, 4), messageHint]);
+  burst.keys(escape, escape);
+  assert.deepEqual((await burst.result).details, { answer: null, cancelled: true });
   const paragraphs = Array.from({ length: 8 }, (_, index) => `Абзац ${index + 1}: факты о задаче и о том, что из них следует для выбора ответа.`);
   const question = [...paragraphs, 'Слово' + 'о'.repeat(45), '\tс табом', '漢字の行 とても長い 漢字の行', 'Конец'].join('\n\n');
   const lines = wrapQuestion(question, 40);
@@ -1068,6 +1092,9 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
   resizeReading.keys('tui.select.down', 'tui.editor.cursorRight', tab);
   assert.deepEqual(resizeReading.render(), [messageTitle, ...messageLines.slice(0, 11), messageHint]);
   resizeReading.terminal.rows = 12;
+  const resizedMessage = resizeReading.render(40);
+  within(resizedMessage, 8);
+  assert.deepEqual(resizedMessage, [messageTitle, ...messageLines.slice(0, 6), messageHint]);
   const narrowMessage = resizeReading.render(20);
   within(narrowMessage, 8, 20);
   assert.deepEqual(narrowMessage.slice(1, -1), messageLines.slice(0, 6));
