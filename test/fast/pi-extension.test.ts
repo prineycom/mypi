@@ -822,6 +822,7 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
         case 'enter': case 'return': return data === '\r' || data === '\x1b[13u';
         case 'escape': case 'esc': return data === '\x1b';
         case 'ctrl+c': return data === '\x03';
+        case 'ctrl+m': return data === '\r' || data === '\x1b[109;5u';
         case 'tab': return data === '\t';
         case 'alt+m': return data === '\x1bm' || data === '\x1b[109;3u';
         default: return key.length === 1 && data === key.toLowerCase();
@@ -1420,6 +1421,16 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
     assert.equal(otherConfirm.seen.finishes, 1);
     assert.deepEqual((await otherConfirm.result).details, { answers: ['A'], custom: false });
   }
+
+  const controlConfirm = openWithConfirm(['ctrl+m'], true);
+  await settled();
+  controlConfirm.keys(' ', '\x1b[13u');
+  assert.equal(controlConfirm.seen.finishes, 0);
+  assert.match(controlConfirm.render().at(-1)!, /ctrl\+m/);
+  assert.doesNotMatch(controlConfirm.render().at(-1)!, /Enter/);
+  controlConfirm.keys('\x1b[109;5u');
+  assert.equal(controlConfirm.seen.finishes, 1);
+  assert.deepEqual((await controlConfirm.result).details, { answers: ['A'], custom: false });
 
   for (const [confirm, bindings] of [[[], {}], [['space'], { [tab]: ['return'] }], [['space'], { [downOption]: ['enter'] }]] as const) {
     const claimedEnter = openWithConfirm(confirm, true, bindings);

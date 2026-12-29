@@ -203,11 +203,12 @@ function askComponent(question: string, list: string[], multiSelect: boolean, as
   const listActions = ['tui.select.up', 'tui.select.down', 'tui.editor.cursorLeft', 'tui.select.pageUp',
     'tui.editor.cursorRight', 'tui.select.pageDown', 'tui.select.cancel', ...(assistantText === undefined ? [] : ['tui.input.tab'])];
   const claimed = (data: string) => listActions.some(id => kb.matches(data, id));
-  const enterFallback = confirmKeys.length === 1 && host.matchesKey(' ', confirmKeys[0]!) && !claimed('\r');
+  const kittyEnter = '\x1b[13u';
+  const enterFallback = confirmKeys.length === 1 && host.matchesKey(' ', confirmKeys[0]!) && !claimed('\r') && !claimed(kittyEnter);
   const confirms = (data: string) => (kb.matches(data, confirm) || (enterFallback && host.matchesKey(data, 'enter'))) && !claimed(data);
   const keyId = (key: string) => host.matchesKey('\x1b', key) ? 'escape' : key.toLowerCase().split('+').sort().join('+');
-  const confirmHint = !multiSelect ? undefined : confirms('\r') ? 'Enter' : confirmKeys.find(key =>
-    !host.matchesKey(' ', key) && !host.matchesKey('\r', key) && !listActions.some(id => kb.getKeys(id).some(other => keyId(other) === keyId(key))));
+  const confirmHint = !multiSelect ? undefined : confirms('\r') && confirms(kittyEnter) ? 'Enter' : confirmKeys.find(key =>
+    !host.matchesKey(' ', key) && !host.matchesKey(kittyEnter, key) && !listActions.some(id => kb.getKeys(id).some(other => keyId(other) === keyId(key))));
   let cursor = 0, offset = 0;
   let questionWin: number | undefined, questionLastOffset = 0;
   let reading = false, messageOffset = 0;
