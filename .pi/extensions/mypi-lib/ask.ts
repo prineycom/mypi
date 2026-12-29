@@ -340,10 +340,12 @@ function askComponent(question: string, list: string[], multiSelect: boolean, as
       }
       if (hint) {
         if (multiSelect) {
-          const action = cursor === list.length - 1 ? 'Enter свой ответ' : cursor === list.length - 2 ? 'Enter пояснить'
-            : marked.size ? 'Пробел ± · Enter отправить' : 'Пробел отметить';
-          const readHint = assistantText === undefined ? '' : ' Tab';
-          out.push(dim(fit(`↑↓ ←→ ${action} · Esc${readHint}${arrows ? ` ${arrows}` : ''}`, width)));
+          const service = cursor === list.length - 1 ? 'Enter свой ответ' : cursor === list.length - 2 ? 'Enter пояснить' : undefined;
+          const suffix = (assistantText === undefined ? '' : ' Tab') + (arrows ? ` ${arrows}` : '');
+          const full = `↑↓ ←→ ${service ?? (marked.size ? 'Пробел ± · Enter отправить' : 'Пробел отметить')} Esc${suffix}`;
+          const compact = `↑↓ ←→ ${service ?? (marked.size ? 'Пробел ± Enter' : 'Пробел')} Esc${suffix}`;
+          const keys = `↑↓ ←→ ${service ? 'Enter' : marked.size ? '␣ Enter' : '␣'} Esc${suffix}`;
+          out.push(dim(fit(cellWidth(full) <= width ? full : cellWidth(compact) <= width ? compact : keys, width)));
         } else if (assistantText === undefined) out.push(dim(fit('↑↓ выбор · ←→ текст · Enter · Esc' + (arrows ? ` · ${arrows}` : ''), width)));
         else {
           const suffix = arrows ? ` ${arrows}` : '';

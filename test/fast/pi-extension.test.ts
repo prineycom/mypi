@@ -558,13 +558,13 @@ test('pi extension mypi_ask shows the re-ask after «Не понимаю воп�
   const checks = async (run: () => Promise<{ details: unknown }>) => {
     const before = pi.calls.length;
     const result = await run();
-    return { details: result.details, checks: pi.calls.slice(before).filter(call => (call[1] as string[])[1] === 'ask').length };
+    return { details: result.details, commands: pi.calls.slice(before).map(call => (call[1] as string[]).slice(1, 3).join(' ')) };
   };
   const call = (id: string) => () => tool.execute(id, { question: 'Go on?', options: ['A', 'B'] }, new AbortController().signal, undefined, ctx);
-  assert.deepEqual(await checks(call('c1')), { details: { answer: null, explain: true }, checks: 1 });
+  assert.deepEqual(await checks(call('c1')), { details: { answer: null, explain: true }, commands: ['ask check'] });
   check = { code: 0, killed: false, stdout: '{"ask":false,"chosen":"A","reason":"r"}\n', stderr: '' };
-  assert.deepEqual(await checks(call('c2')), { details: { answer: 'B', custom: false }, checks: 0 });
-  assert.deepEqual(await checks(call('c3')), { details: { answer: 'A', custom: false, decidedBy: 'question-check', reason: 'r' }, checks: 1 });
+  assert.deepEqual(await checks(call('c2')), { details: { answer: 'B', custom: false }, commands: ['journal add'] });
+  assert.deepEqual(await checks(call('c3')), { details: { answer: 'A', custom: false, decidedBy: 'question-check', reason: 'r' }, commands: ['ask check'] });
 });
 
 test('pi extension /open runs mypi open and notifies its result', async () => {
@@ -1041,6 +1041,56 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
       assert.deepEqual(panel.emits(), pair);
     }
   }
+  for (const manager of [undefined, messageBranch]) {
+    for (const [rows, text, win, height] of [[20, lines, 6, 13], [8, readable, 1, 6]] as const) {
+      const panel = open(question, rows, 40, 'tui', [], false, undefined, manager, undefined, true);
+      const initial = panel.render();
+      assert.equal(panel.render(), initial);
+      panel.keys(' ', 'tui.select.down');
+      const marked = tail(1, ['[x] A (рекомендую)', '[ ] B', ...choices.slice(2)]);
+      const last = text.length - win;
+      const page = (start: number) => {
+        const frame = panel.render();
+        within(frame, height);
+        assert.deepEqual(frame.slice(-5, -1), marked);
+        assert.deepEqual(frame.slice(0, -5), win === 1 ? [text[start]] : [
+          start === 0 ? 'Вопрос' : `Вопрос · ↑ ещё ${start} строк`, ...text.slice(start, start + win),
+          start === last ? '— конец вопроса —' : `↓ ещё ${last - start} строк`,
+        ]);
+        const suffix = win === 1 ? (start === 0 ? ' ↓' : start === last ? ' ↑' : ' ↑↓') : '';
+        assert.match(frame.at(-1)!, /↑↓ ←→ .*Пробел ±.*Enter.*Esc/);
+        assert.equal(frame.at(-1)!.includes('Tab'), Boolean(manager));
+        assert.ok(frame.at(-1)!.endsWith((manager ? 'Tab' : 'Esc') + suffix));
+      };
+      page(0);
+      assert.ok(initial.includes('› [ ] A (рекомендую)'));
+      const jumps = Array<string>(Math.ceil(last / win)).fill('tui.select.pageDown');
+      panel.keys(jumps[0]!);
+      page(win);
+      panel.keys(...jumps);
+      page(last);
+      panel.keys('tui.editor.cursorLeft');
+      page(last - win);
+      panel.keys(...jumps.map(() => 'tui.select.pageUp'));
+      page(0);
+      const saved = panel.render();
+      panel.terminal.rows = 0;
+      assert.deepEqual(panel.render(), []);
+      panel.terminal.rows = 1;
+      assert.deepEqual(panel.render(1), ['›']);
+      within(panel.render(0), 1, 0);
+      panel.terminal.rows = rows;
+      assert.deepEqual(panel.render(), saved);
+      const width = !manager && rows === 20 ? 23 : 25;
+      const narrow = panel.render(width);
+      assert.ok(narrow.every(line => cellWidth(line) <= width));
+      assert.match(narrow.at(-1)!, /␣ Enter Esc/);
+      if (manager) assert.match(narrow.at(-1)!, /Tab/);
+      if (rows === 8) assert.match(narrow.at(-1)!, / ↓$/);
+      panel.keys(enter);
+      assert.deepEqual((await panel.result).details, { answers: ['A'], custom: false });
+    }
+  }
   const resized = open(question);
   resized.render();
   resized.keys('tui.select.down', 'tui.editor.cursorRight');
@@ -1094,6 +1144,25 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
   }
   four.keys('tui.select.up', 'tui.select.up', 'tui.select.up', 'tui.select.confirm');
   assert.deepEqual((await four.result).details, { answer: 'D', custom: false });
+  const fourMarked = open('Что приложить?', 7, 40, 'tui', [], false, ['A', 'B', 'C', 'D'], undefined, undefined, true);
+  const markedChoices = ['[ ] A (рекомендую)', '[ ] B', '[ ] C', '[ ] D', ...choices.slice(2)];
+  for (const [cursor, start] of [0, 0, 1, 2, 3, 3].entries()) {
+    if (cursor === 1 || cursor === 3) {
+      fourMarked.keys(' ');
+      markedChoices[cursor] = cursor === 1 ? '[x] B' : '[x] D';
+    }
+    if (cursor >= 4) fourMarked.keys(' ');
+    const frame = fourMarked.render();
+    within(frame, 5);
+    assert.deepEqual(frame.slice(0, -1), ['Что приложить?', ...tail(cursor, markedChoices).slice(start, start + 3)]);
+    if (cursor >= 4) {
+      assert.match(frame.at(-1)!, cursor === 4 ? /Enter пояснить/ : /Enter свой ответ/);
+      assert.doesNotMatch(frame.at(-1)!, /Пробел/);
+    }
+    fourMarked.keys('tui.select.down');
+  }
+  fourMarked.keys(enter);
+  assert.deepEqual((await fourMarked.result).details, { answers: ['B', 'D'], custom: false });
   const wideLabel = '漢字🟢'.repeat(6);
   const narrow = open('漢字漢字漢字 ab', 20, 40, 'tui', [], false, ['A', wideLabel]);
   narrow.keys('tui.select.down');
@@ -1515,6 +1584,156 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
   const readerHint = '↑↓ PgUp/PgDn · Esc к полю';
   const altM = '\x1bm', csiAltM = '\x1b[109;3u', fieldEscape = '\x1b';
   const pageUp = 'tui.select.pageUp', pageDown = 'tui.select.pageDown';
+  const multiBeforeReading = pi.calls.length;
+  const multiReading = open(question, 8, 40, 'tui', [], false, attachments, messageBranch, undefined, true);
+  await settled();
+  const attachmentRows = ['[ ] Тесты (рекомендую)', '[x] Снимок', '[x] Лог', ...choices.slice(2)];
+  multiReading.seen.component.focused = true;
+  assert.deepEqual(multiReading.render().slice(1, -1), tail(0, ['[ ] Тесты (рекомендую)', '[ ] Снимок', '[ ] Лог', ...choices.slice(2)]).slice(0, 4));
+  multiReading.keys(downOption, downOption, ' ', upOption, ' ', pageDown, tab, ' ', enter, '\x1b[200~text with spaces\x1b[201~', pageDown);
+  assert.deepEqual(multiReading.render(), [messageTitle, ...messageLines.slice(4, 8), messageHint]);
+  multiReading.terminal.rows = 20;
+  assert.deepEqual(multiReading.render(), [messageTitle, ...messageLines.slice(4, 15), messageHint]);
+  multiReading.keys(escape, downOption);
+  assert.deepEqual(multiReading.render().slice(-6, -1), tail(2, attachmentRows));
+  assert.deepEqual(multiReading.render().slice(0, -6), ['Вопрос · ↑ ещё 1 строк', ...lines.slice(1, 6), `↓ ещё ${lines.length - 6} строк`]);
+  multiReading.keys(downOption, ' ', downOption, ' ', enter);
+  const draftPaste = '\x1b[200~слова\nЧерновик\x1b[201~';
+  multiReading.keys('Два', ' ', draftPaste, ...Array<string>('слова\nЧерновик'.length).fill('tui.editor.cursorLeft'));
+  assert.ok(multiReading.render().includes(`Два ${multiReading.marker}слова`));
+  const multiEditor = multiReading.editors[0]!;
+  const stale = multiEditor.onSubmit!;
+  assert.deepEqual(multiEditor.events.slice(0, 3), ['Два', ' ', draftPaste]);
+  const draftEvents = [...multiEditor.events];
+  multiReading.keys(csiAltM, ' ', enter, draftPaste, pageDown);
+  stale('Не отправлять при чтении');
+  assert.equal(multiEditor.focused, false);
+  multiReading.terminal.rows = 8;
+  multiReading.terminal.columns = 20;
+  assert.deepEqual(multiReading.render().slice(1), [...messageLines.slice(4, 8), '↑↓ · Esc к полю']);
+  assert.deepEqual(multiEditor.events, draftEvents);
+  multiReading.keys(escape, 'новых ');
+  assert.ok(multiReading.render().includes(`Два новых ${multiReading.marker}слова`));
+  assert.deepEqual(multiEditor.frames.at(-1), { width: 20, focused: true });
+  multiReading.keys(fieldEscape);
+  stale('Не отправлять из списка');
+  multiReading.terminal.columns = 40;
+  const restored = multiReading.render();
+  within(restored, 6);
+  assert.deepEqual(restored.slice(1, -1), tail(4, attachmentRows).slice(1));
+  assert.equal(restored[0], readable[1]);
+  assert.deepEqual(multiReading.editors, [multiEditor]);
+  assert.equal(multiReading.seen.reads, 1);
+  assert.equal(multiReading.seen.customs, 1);
+  assert.equal(multiReading.seen.finishes, 0);
+  assert.deepEqual(multiReading.emits(), [pair[0]]);
+  assert.deepEqual(pi.calls.slice(multiBeforeReading), [multiCheck(question, attachments)]);
+  multiReading.keys(downOption, enter);
+  stale('Не отправлять после набора');
+  multiReading.controller.abort();
+  assert.deepEqual((await multiReading.result).details, attachmentDetails);
+  assert.equal(multiReading.seen.finishes, 1);
+  assert.deepEqual(multiReading.emits(), pair);
+  assert.deepEqual(pi.calls.slice(multiBeforeReading), [multiCheck(question, attachments), journal(question, attachments, '["Снимок","Лог"]')]);
+
+  const collisions = ['Пример', choices[2]!, choices[3]!];
+  const collisionBefore = pi.calls.length;
+  const collision = open(multiQuestion, 20, 40, 'tui', [], false, collisions, undefined, undefined, true);
+  await settled();
+  collision.keys(downOption, ' ', downOption, ' ', enter);
+  assert.deepEqual((await collision.result).details, { answers: ['Не понимаю вопрос — поясни', 'Свой ответ'], custom: false });
+  assert.deepEqual(collision.editors, []);
+  assert.deepEqual(collision.inputs, []);
+  assert.deepEqual(pi.calls.slice(collisionBefore), [multiCheck(multiQuestion, collisions), journal(multiQuestion, collisions, '["Не понимаю вопрос — поясни","Свой ответ"]')]);
+
+  const typedBefore = pi.calls.length;
+  const multiTyped = open(multiQuestion, 20, 40, 'tui', [], false, attachments, undefined, undefined, true);
+  await settled();
+  multiTyped.keys(' ');
+  startDraft(multiTyped);
+  multiTyped.keys(' ', 'tui.input.submit');
+  assert.equal(multiTyped.seen.finishes, 0);
+  assert.doesNotMatch(multiTyped.render().at(-1)!, /Пробел|Alt\+M/);
+  const typedPaste = '\x1b[200~сводку\nБез\tвложений  \x1b[201~';
+  multiTyped.keys('  Только', ' ', typedPaste);
+  assert.deepEqual(multiTyped.editors[0]!.events, [' ', 'tui.input.submit', '  Только', ' ', typedPaste]);
+  assert.equal(multiTyped.seen.finishes, 0);
+  assert.deepEqual(pi.calls.slice(typedBefore), [multiCheck(multiQuestion, attachments)]);
+  multiTyped.keys('tui.input.submit');
+  const ownText = 'Только сводку\nБез    вложений';
+  assert.deepEqual((await multiTyped.result).details, { answer: ownText, custom: true });
+  assert.deepEqual(multiTyped.emits(), pair);
+  assert.deepEqual(pi.calls.slice(typedBefore), [multiCheck(multiQuestion, attachments), journal(multiQuestion, attachments, ownText)]);
+
+  const normalCheck = pi.state.result;
+  let verdict = { code: 1, killed: false, stdout: '', stderr: 'failed' };
+  pi.state.result = (command, args) => args[1] === 'ask' ? verdict : normalCheck(command, args);
+  const reask = 'Выберите, что добавить.';
+  const next = 'Дополнить отчёт?';
+  const fromExplain = pi.calls.length;
+  const explainMulti = open(multiQuestion, 20, 40, 'tui', [], false, attachments, undefined, undefined, true);
+  await settled();
+  explainMulti.keys(' ', upOption, upOption, ' ', enter);
+  assert.deepEqual((await explainMulti.result).details, { answer: null, explain: true });
+  assert.deepEqual(explainMulti.emits(), pair);
+  assert.deepEqual(pi.calls.slice(fromExplain), [multiCheck(multiQuestion, attachments)]);
+  verdict = { code: 0, killed: false, stdout: '{"ask":false,"chosen":"Тесты","reason":"r"}', stderr: '' };
+  const fromReask = pi.calls.length;
+  const reasked = open(reask, 20, 40, 'tui', [], false, attachments, undefined, undefined, true);
+  await settled();
+  assert.deepEqual(reasked.render().slice(-6, -1), tail(0, ['[ ] Тесты (рекомендую)', '[ ] Снимок', '[ ] Лог', ...choices.slice(2)]));
+  reasked.keys(enter, downOption, ' ', enter);
+  assert.deepEqual((await reasked.result).details, { answers: ['Снимок'], custom: false });
+  assert.deepEqual(reasked.emits(), pair);
+  assert.deepEqual(pi.calls.slice(fromReask), [journal(reask, attachments, '["Снимок"]')]);
+  const fromNext = pi.calls.length;
+  const independent = open(next, 20, 40, 'tui', [], false, attachments, undefined, undefined, true);
+  assert.deepEqual((await independent.result).details, { answers: ['Тесты'], custom: false, decidedBy: 'question-check', reason: 'r' });
+  assert.deepEqual(independent.emits(), []);
+  assert.equal(independent.seen.customs, 0);
+  assert.deepEqual(pi.calls.slice(fromNext), [multiCheck(next, attachments)]);
+  verdict = { code: 0, killed: false, stdout: '{"ask":true}', stderr: '' };
+  for (const [prompt, expected] of [[multiQuestion, [multiCheck(multiQuestion, attachments)]], [reask, []]] as const) {
+    const before = pi.calls.length;
+    const panel = open(prompt, 20, 40, 'tui', [], false, attachments, undefined, undefined, true);
+    await settled();
+    panel.keys(' ', upOption, upOption, enter);
+    assert.deepEqual((await panel.result).details, { answer: null, explain: true });
+    assert.deepEqual(pi.calls.slice(before), expected);
+    verdict = { code: 0, killed: false, stdout: '{"ask":false,"chosen":"Тесты","reason":"r"}', stderr: '' };
+  }
+  const fromSingleReask = pi.calls.length;
+  const singleReask = open(reask, 20, 40, 'tui', [], false, attachments);
+  await settled();
+  assert.ok(singleReask.render().includes('› Тесты (рекомендую)'));
+  singleReask.keys(enter);
+  assert.deepEqual((await singleReask.result).details, { answer: 'Тесты', custom: false });
+  assert.deepEqual(pi.calls.slice(fromSingleReask), [journal(reask, attachments, 'Тесты')]);
+  pi.state.result = normalCheck;
+
+  for (const location of ['escape', 'list', 'reader', 'field', 'field-reader']) {
+    const before = pi.calls.length;
+    const panel = open(multiQuestion, 20, 40, 'tui', [], false, attachments, messageBranch, undefined, true);
+    await settled();
+    panel.keys(' ', downOption, ' ', upOption);
+    startDraft(panel);
+    const submit = panel.editors[0]!.onSubmit!;
+    panel.keys('Черновик');
+    if (location === 'field-reader') panel.keys(altM);
+    else if (location !== 'field') {
+      panel.keys(fieldEscape);
+      if (location === 'reader') panel.keys(tab);
+    }
+    if (location === 'escape') panel.keys(escape);
+    else panel.controller.abort();
+    panel.keys(' ', enter, 'tui.input.submit', escape, ' ', enter, 'tui.input.submit');
+    submit('Поздний ответ');
+    assert.deepEqual((await panel.result).details, { answer: null, cancelled: true });
+    assert.equal(panel.seen.finishes, 1);
+    assert.deepEqual(panel.emits(), pair);
+    assert.deepEqual(pi.calls.slice(before), [multiCheck(multiQuestion, attachments)]);
+  }
+
   const beforeDraft = pi.calls.length;
   const draft = open(question, 20, 40, 'tui', [], false, undefined, messageBranch);
   await settled();
