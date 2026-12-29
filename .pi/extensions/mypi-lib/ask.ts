@@ -26,17 +26,18 @@ interface AskEditorHost {
   }) => AskEditor;
   matchesKey(data: string, key: 'escape' | 'alt+m'): boolean;
   visibleWidth(text: string): number;
+  getCapabilities?(): { hyperlinks: boolean };
   CURSOR_MARKER: string;
 }
 
 async function loadEditorHost(): Promise<AskEditorHost> {
   const specifier: string = '@earendil-works/pi-tui';
-  const { Editor, matchesKey, visibleWidth, CURSOR_MARKER } = await import(specifier) as Partial<AskEditorHost>;
+  const { Editor, matchesKey, visibleWidth, getCapabilities, CURSOR_MARKER } = await import(specifier) as Partial<AskEditorHost>;
   if (typeof Editor !== 'function' || typeof matchesKey !== 'function' || typeof visibleWidth !== 'function'
     || typeof CURSOR_MARKER !== 'string' || !CURSOR_MARKER) {
     throw new Error('Pi does not provide the mypi_ask editor');
   }
-  return { Editor, matchesKey, visibleWidth, CURSOR_MARKER };
+  return { Editor, matchesKey, visibleWidth, CURSOR_MARKER, ...(getCapabilities ? { getCapabilities } : {}) };
 }
 
 export interface AskContext {
@@ -124,6 +125,74 @@ function clean(text: string): string {
     .replace(/\t/g, '  ').replace(/[\x00-\x09\x0b-\x1f\x7f-\x9f]/g, '');
 }
 
+type QuestionPart = { text: string; target?: string };
+
+function urlTarget(raw: string): string | undefined {
+  if (raw.length > 8192 || /[\s\x00-\x1f\x7f-\x9f\\<>"`{}|\p{Cs}]|%(?![\da-f]{2})/iu.test(raw)) return;
+  const authority = /^https?:\/\/([^/?#]+)/i.exec(raw)?.[1];
+  const host = authority && /^(?:[a-z\d._~!$&'()*+,;=:%-]+@)?(\[[\da-f:.]+\]|[\p{L}\p{M}\p{N}._-]+)(?::\d+)?$/iu.exec(authority)?.[1];
+  if (!host || /^\.|\.\./.test(host)) return;
+  try {
+    const { protocol, hostname } = new URL(raw);
+    if (!hostname || (protocol !== 'http:' && protocol !== 'https:')) return;
+    if (/^\d+(?:\.\d+){3}$/.test(hostname) && hostname !== host) return;
+    return raw;
+  } catch { return; }
+}
+
+function bareUrl(raw: string, prefix: string): string {
+  const quote = prefix.at(-1);
+  const quoted = quote === '“' ? '”' : quote === '‘' ? '’' : quote === '<' ? '>' : quote;
+  if (quoted && `"'”’>`.includes(quoted)) {
+    const close = raw.lastIndexOf(quoted);
+    if (close >= 0 && /^[).\]},!;:]*$/.test(raw.slice(close + 1))) return raw.slice(0, close);
+  }
+  let round = 0, square = 0;
+  let suffix = raw.length;
+  while (suffix && ')]},.!;:'.includes(raw[suffix - 1]!)) suffix--;
+  for (let i = 0; i < raw.length; i++) {
+    if (raw[i] === '(') round++;
+    else if (raw[i] === '[') square++;
+    else if (raw[i] === ')') {
+      if (round) round--;
+      else if (i >= suffix) return raw.slice(0, i);
+    } else if (raw[i] === ']') {
+      if (square) square--;
+      else if (i >= suffix) return raw.slice(0, i);
+    }
+  }
+  if (/[?#]/.test(raw)) return raw;
+  let end = raw.length;
+  while (end && '.,!'.includes(raw[end - 1]!)) end--;
+  return raw.slice(0, end);
+}
+
+function questionParts(question: string): QuestionPart[] {
+  const source = question.replace(/\r\n/g, '\n').replace(
+    /(?:\x1b\]|\x9d)[\s\S]*?(?:\x07|\x1b\\|\x9c|$)|(?:\x1b[P^_X]|[\x90\x98\x9e\x9f])[\s\S]*?(?:\x1b\\|\x9c|$)|(?:\x1b\[|\x9b)[0-?]*[ -\/]*(?:[@-~]|[^\n]*)|\x1b[ -\/]*[0-~]?/g, '\x00');
+  const parts: QuestionPart[] = [];
+  const addText = (raw: string) => {
+    const text = clean(raw);
+    if (text) parts.push({ text });
+  };
+  const starts = /(^|[^\S\x00-\x09\x0b-\x1f\x7f-\x9f])([\t([{<"'“‘]*)(https?:\/\/)/giu;
+  const wordEnd = /[^\S\x00-\x09\x0b-\x1f\x7f-\x9f]/gu;
+  let from = 0;
+  for (let match; (match = starts.exec(source));) {
+    const start = starts.lastIndex - match[3]!.length;
+    wordEnd.lastIndex = starts.lastIndex;
+    const end = wordEnd.exec(source)?.index ?? source.length;
+    starts.lastIndex = end;
+    const target = urlTarget(bareUrl(source.slice(start, end), match[2]!));
+    if (!target) continue;
+    addText(source.slice(from, start));
+    parts.push({ text: target, target });
+    from = start + target.length;
+  }
+  addText(source.slice(from));
+  return parts;
+}
+
 function lastAssistantText(branch: readonly unknown[], toolCallId: string): string | undefined {
   let reachedCurrentCall = false;
   for (let i = branch.length - 1; i >= 0; i--) {
@@ -147,36 +216,88 @@ function lastAssistantText(branch: readonly unknown[], toolCallId: string): stri
   return undefined;
 }
 
-function chop(text: string, width: number): string[] {
-  const chunks: string[] = [];
-  let chunk = '';
-  for (const char of text) {
-    if (chunk && cellWidth(chunk + char) > width) { chunks.push(chunk); chunk = ''; }
-    chunk += char;
+type QuestionCell = { text: string; width: number; link?: QuestionPart };
+
+function chop(cells: QuestionCell[], width: number): QuestionCell[][] {
+  const chunks: QuestionCell[][] = [];
+  let chunk: QuestionCell[] = [], used = 0;
+  for (const cell of cells) {
+    if (chunk.length && used + cell.width > width) { chunks.push(chunk); chunk = []; used = 0; }
+    chunk.push(cell);
+    used += cell.width;
   }
-  return [...chunks, chunk];
+  chunks.push(chunk);
+  return chunks;
 }
 
-export function wrapQuestion(text: string, width: number): string[] {
+function wrapLines(lines: QuestionCell[][], width: number): QuestionCell[][] {
   const limit = Math.max(1, width);
-  const out: string[] = [];
-  for (const line of clean(text).split('\n')) {
-    if (line === '') { out.push(''); continue; }
-    const lead = line.match(/^ */)![0];
-    const words = line.slice(lead.length).split(' ').filter(word => word !== '');
-    if (words.length === 0) { out.push(...chop(lead, limit)); continue; }
-    let current = lead, filled = false;
-    for (const word of words) {
-      const candidate = filled ? current + ' ' + word : current + word;
-      if (cellWidth(candidate) <= limit) { current = candidate; filled = true; continue; }
-      const pieces = chop(filled ? word : candidate, limit);
-      if (filled) out.push(current);
-      out.push(...pieces.slice(0, -1));
-      current = pieces[pieces.length - 1]!;
+  const out: QuestionCell[][] = [];
+  for (const line of lines) {
+    let start = 0;
+    while (line[start]?.text === ' ') start++;
+    let current = line.slice(0, start), used = start, filled = false;
+    if (start === line.length) {
+      for (const piece of chop(current, limit)) out.push(piece);
+      continue;
+    }
+    while (start < line.length) {
+      const space = line[start]!;
+      while (line[start]?.text === ' ') start++;
+      if (start === line.length) break;
+      let end = start, wordWidth = 0;
+      while (end < line.length && line[end]!.text !== ' ') wordWidth += line[end++]!.width;
+      const word = line.slice(start, end);
+      if (used + Number(filled) + wordWidth <= limit) {
+        if (filled) current.push(space);
+        for (const cell of word) current.push(cell);
+        used += Number(filled) + wordWidth;
+      } else {
+        const pieces = chop(filled ? word : current.concat(word), limit);
+        if (filled) out.push(current);
+        current = pieces.pop()!;
+        for (const piece of pieces) out.push(piece);
+        used = current.reduce((sum, cell) => sum + cell.width, 0);
+      }
       filled = true;
+      start = end;
     }
     out.push(current);
   }
+  return out;
+}
+
+export function wrapQuestion(text: string, width: number): string[] {
+  const lines = clean(text).split('\n').map(line => Array.from(line, text => ({ text, width: cellWidth(text) })));
+  return wrapLines(lines, width).map(line => line.map(cell => cell.text).join(''));
+}
+
+function questionCells(parts: QuestionPart[], visibleWidth: AskEditorHost['visibleWidth']): QuestionCell[][] {
+  const lines: QuestionCell[][] = [[]];
+  let part = 0, end = parts[0]?.text.length ?? 0;
+  for (const { segment: text, index } of graphemes.segment(parts.map(part => part.text).join(''))) {
+    if (text === '\n') { lines.push([]); continue; }
+    while (index >= end) end += parts[++part]!.text.length;
+    const link = parts[part]!.target && index + text.length <= end ? parts[part] : undefined;
+    lines.at(-1)!.push({ text, width: visibleWidth(text), ...(link ? { link } : {}) });
+  }
+  return lines;
+}
+
+function renderQuestionLine(line: QuestionCell[], width: number, hyperlinks: boolean): string {
+  if (width < 1) return '';
+  if (line.some(cell => cell.width > width)) return '…';
+  let out = '', text = '', used = 0, active: QuestionPart | undefined;
+  const flush = () => {
+    out += active?.target && used > 0 ? `\x1b]8;;${active.target}\x07${text}\x1b]8;;\x07` : text;
+  };
+  for (const cell of line) {
+    const link = hyperlinks ? cell.link : undefined;
+    if (active !== link) { flush(); text = ''; used = 0; active = link; }
+    text += cell.text;
+    used += cell.width;
+  }
+  flush();
   return out;
 }
 
@@ -196,6 +317,13 @@ const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 
 function askComponent(question: string, list: string[], assistantText: string | undefined, tui: AskTui, theme: AskTheme, kb: AskKeybindings,
   host: AskEditorHost, done: (value: AskChoice) => void): AskComponent {
+  const parts = questionParts(question);
+  let cells: QuestionCell[][] | undefined;
+  const questionLines = (width: number) => wrapLines(cells ??= questionCells(parts, host.visibleWidth), width);
+  const renderQuestion = (lines: QuestionCell[][], width: number) => {
+    const hyperlinks = host.getCapabilities?.().hyperlinks === true;
+    return lines.map(line => renderQuestionLine(line, width, hyperlinks));
+  };
   let cursor = 0, offset = 0;
   let questionWin: number | undefined, questionLastOffset = 0;
   let reading = false, messageOffset = 0;
@@ -303,11 +431,11 @@ function askComponent(question: string, list: string[], assistantText: string | 
       const textRows = limit - optionRows - Number(hint);
       let arrows = '';
       if (textRows > 0) {
-        let lines = wrapQuestion(question, width);
+        let lines = questionLines(width);
         const title = textRows >= 2;
         const space = textRows - Number(title);
         if (space <= 2 && lines.length > space) {
-          const readable = lines.filter(line => line.trim() !== '');
+          const readable = lines.filter(line => line.some(cell => cell.text.trim() !== ''));
           if (readable.length > 0) lines = readable;
         }
         const footer = lines.length > space && space >= 2;
@@ -316,7 +444,7 @@ function askComponent(question: string, list: string[], assistantText: string | 
         applyQuestionMoves();
         const below = questionLastOffset - offset;
         if (title) out.push(theme.fg('accent', theme.bold(fit(offset ? `Вопрос · ↑ ещё ${offset} строк` : 'Вопрос', width))));
-        out.push(...lines.slice(offset, offset + questionWin).map(line => fit(line, width)));
+        out.push(...renderQuestion(lines.slice(offset, offset + questionWin), width));
         if (footer) out.push(dim(fit(below ? `↓ ещё ${below} строк` : '— конец вопроса —', width)));
         else {
           arrows = (offset && !title ? '↑' : '') + (below ? '↓' : '');

@@ -722,7 +722,7 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
   const tool = pi.tools.get('mypi_ask');
   const threeCellGrapheme = 'किः';
   const open = (question: string, rows = 20, columns = 40, mode = 'tui', answers: (string | number | undefined)[] = [], preAborted = false, options = ['A', 'B'],
-    sessionManager?: { getSessionFile(): string | undefined; getBranch?(): readonly unknown[] }, altBinding?: { id: string; key: string }) => {
+    sessionManager?: { getSessionFile(): string | undefined; getBranch?(): readonly unknown[] }, altBinding?: { id: string; key: string }, hyperlinks = true) => {
     const inputs: unknown[][] = [], selects: unknown[][] = [];
     const seen: { opts?: unknown; renders: number; customs: number; finishes: number; reads: number; component?: any } =
       { renders: 0, customs: 0, finishes: 0, reads: 0 };
@@ -774,7 +774,8 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
         this.cursor += text.length;
       }
     }
-    const askEditorHost = { Editor, CURSOR_MARKER: marker, visibleWidth: (grapheme: string) => grapheme === threeCellGrapheme ? 3 : cellWidth(grapheme),
+    const askEditorHost = { Editor, CURSOR_MARKER: marker, getCapabilities: () => ({ hyperlinks }),
+      visibleWidth: (grapheme: string) => grapheme === threeCellGrapheme ? 3 : cellWidth(grapheme),
       matchesKey: (data: string, key: string) => key === 'escape' ? data === '\x1b' : key === 'alt+m' && (data === '\x1bm' || data === '\x1b[109;3u') };
     const ctx = { hasUI: true, mode, askEditorHost, sessionManager: sessionManager && {
       getSessionFile: () => sessionManager.getSessionFile(),
@@ -820,6 +821,41 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
     assert.equal(lines.length, rows);
     for (const line of lines) assert.ok(cellWidth(line) <= width, line);
   };
+  const longUrl = 'https://example.test/0123456789012345678?q=a%2Fb&n=2#tail';
+  const linked = open(longUrl + '\n\t\x1b[31mТекст\x1b]8;;https://hidden.test/\x07 без\x1b]8;;\x1b\\\x07\x85 ссылки');
+  const linkedFrame = linked.render();
+  linked.keys('tui.select.cancel');
+  assert.deepEqual((await linked.result).details, { answer: null, cancelled: true });
+  assert.deepEqual(linkedFrame, ['Вопрос',
+    '\x1b]8;;https://example.test/0123456789012345678?q=a%2Fb&n=2#tail\x07https://example.test/0123456789012345678\x1b]8;;\x07',
+    '\x1b]8;;https://example.test/0123456789012345678?q=a%2Fb&n=2#tail\x07?q=a%2Fb&n=2#tail\x1b]8;;\x07',
+    '  Текст без ссылки', '', ...tail(0), hint]);
+  const cases = [
+    ['See (HTTP://Example.test/a(b)?x=1#ok).', 'See (\x1b]8;;HTTP://Example.test/a(b)?x=1#ok\x07HTTP://Example.test/a(b)?x=1#ok\x1b]8;;\x07).'],
+    ['"https://example.test/a!"', '"\x1b]8;;https://example.test/a!\x07https://example.test/a!\x1b]8;;\x07"'],
+    ['http://example.test, next', '\x1b]8;;http://example.test\x07http://example.test\x1b]8;;\x07, next'],
+    ['https:///bad.test https://?x https://:0 http://example.test:', 'https:///bad.test https://?x https://:0 http://example.test:'],
+    ['https://example.test\\bad https://a@@b.test https://0x7f.1/', 'https://example.test\\bad https://a@@b.test https://0x7f.1/'],
+    ['ftp://example.test javascript:open(https://nested.test) //example.test', 'ftp://example.test javascript:open(https://nested.test) //example.test'],
+    ['ht\x07tps://example.test https://exam\x9b31mple.test', 'https://example.test https://example.test'],
+    ['https://example.test/?valid=1\x07#tail https://a.test/?bad=\x9d8;;https://hidden.test\x9cend',
+      'https://example.test/?valid=1#tail https://a.test/?bad=end'],
+    ['https://example.test/%ZZ(https://nested.test) https://a.test/?q=\tbad',
+      'https://example.test/%ZZ(https://nested.test) https://a.test/?q= bad'],
+    ['Safe\x1b]8;;https://hidden.test\x1b\\.\x90 https://hidden.test\x9c\x7f\x1b[\nNext\x1b]8;; https://hidden.test', 'Safe.\nNext'],
+  ];
+  const unsafe = open(cases.map(([raw]) => raw).join('\n'), 36, 96);
+  assert.deepEqual(unsafe.render().slice(1, -6), cases.flatMap(([, line]) => line!.split('\n')));
+  unsafe.keys('tui.select.cancel');
+  assert.deepEqual((await unsafe.result).details, { answer: null, cancelled: true });
+  const fallback = open(longUrl, 20, 40, 'tui', [], false, undefined, undefined, undefined, false);
+  assert.deepEqual(fallback.render(), ['Вопрос', 'https://example.test/0123456789012345678', '?q=a%2Fb&n=2#tail', '', ...tail(0), hint]);
+  fallback.keys('tui.select.cancel');
+  assert.deepEqual((await fallback.result).details, { answer: null, cancelled: true });
+  const oversized = open('https://example.test/' + 'x'.repeat(8192), 8);
+  assert.deepEqual(oversized.render(), ['https://example.test/xxxxxxxxxxxxxxxxxxx', ...tail(0), hint + ' · ↓']);
+  oversized.keys('tui.select.cancel');
+  assert.deepEqual((await oversized.result).details, { answer: null, cancelled: true });
   const short = open('Факт один.\n\nФакт два.');
   assert.deepEqual(short.seen.opts, { blocked: { kind: 'question', message: 'mypi_ask' } });
   assert.equal(short.seen.component.capturesViewportInput, true);
