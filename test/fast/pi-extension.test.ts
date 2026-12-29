@@ -755,6 +755,14 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
   assert.deepEqual((await short.result).details, { answer: 'A', custom: false });
   assert.equal(short.seen.finishes, 1);
   assert.deepEqual(short.emits(), pair);
+  const blankSeparators = open('Q?\n\n', 12);
+  const blankFrame = blankSeparators.render();
+  within(blankFrame, 8);
+  assert.deepEqual(blankFrame, ['Вопрос', 'Q?', '', ...tail(0), hint]);
+  blankSeparators.keys('tui.select.pageDown');
+  assert.deepEqual(blankSeparators.render(), blankFrame);
+  blankSeparators.keys('tui.select.cancel');
+  await blankSeparators.result;
   const paragraphs = Array.from({ length: 8 }, (_, index) => `Абзац ${index + 1}: факты о задаче и о том, что из них следует для выбора ответа.`);
   const question = [...paragraphs, 'Слово' + 'о'.repeat(45), '\tс табом', '漢字の行 とても長い 漢字の行', 'Конец'].join('\n\n');
   const lines = wrapQuestion(question, 40);

@@ -134,21 +134,22 @@ function askComponent(question: string, list: string[], tui: AskTui, theme: AskT
         let lines = wrapQuestion(question, width);
         const title = textRows >= 2;
         const space = textRows - Number(title);
-        const footer = lines.length > space && space >= 2;
-        const available = space - Number(footer);
-        if (available === 1) {
+        if (space <= 2 && lines.length > space) {
           const readable = lines.filter(line => line.trim() !== '');
           if (readable.length > 0) lines = readable;
         }
-        win = Math.min(available, lines.length);
+        const footer = lines.length > space && space >= 2;
+        win = Math.min(space - Number(footer), lines.length);
         lastOffset = lines.length - win;
         offset = Math.min(offset, lastOffset);
         const below = lastOffset - offset;
         if (title) out.push(theme.fg('accent', theme.bold(fit(offset ? `Вопрос · ↑ ещё ${offset} строк` : 'Вопрос', width))));
         out.push(...lines.slice(offset, offset + win).map(line => fit(line, width)));
         if (footer) out.push(dim(fit(below ? `↓ ещё ${below} строк` : '— конец вопроса —', width)));
-        else arrows = (offset && !title ? '↑' : '') + (below ? '↓' : '');
-        if (lines.length < space) out.push('');
+        else {
+          arrows = (offset && !title ? '↑' : '') + (below ? '↓' : '');
+          if (lines.length < space) out.push('');
+        }
       }
       if (limit > 0) {
         const start = Math.min(list.length - optionRows, Math.max(0, cursor - Math.floor((optionRows - 1) / 2)));
