@@ -45,6 +45,15 @@ Read when: starting, configuring or diagnosing Claude Code or Pi in this checkou
   and keyboard hint stay visible while the question scrolls if there is room. In very short
   terminals the panel drops spacing and the heading first; if not all options fit, ↑/↓
   move through the list and keep the selected option in view, even when nothing else fits.
+  Plain HTTP(S) URLs and simple Markdown link labels in the question above the list
+  or draft are clickable when Pi detects hyperlink support. Every visible fragment
+  of a wrapped link points to the complete original URL. Clicking opens the link
+  without answering or closing the question. In regular mode the terminal handles
+  clicks and may require a modifier; in fullscreen Pi handles link clicks. To use
+  Ghostty's own link handling in fullscreen, hold Shift+Command on macOS or Shift+Ctrl
+  on Linux; these are Ghostty gestures, not Pi bindings. Clicks depend on the whole
+  terminal path, including SSH and multiplexers, which can interfere with capability
+  detection or mouse handling. Without detected support the link text remains readable.
   The conversation stays above the panel; the list does not repeat the assistant's message.
   Tab from the list opens the visible text before the tool call in the current assistant
   message. If there is none, it opens the latest earlier assistant message with visible
