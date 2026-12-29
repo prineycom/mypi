@@ -886,6 +886,10 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
       'Сравнить «\x1b]8;;https://example.test/a\x07https://example.test/a\x1b]8;;\x07»/«\x1b]8;;https://example.test/b\x07https://example.test/b\x1b]8;;\x07»?',
       '«(\x1b]8;;https://[::1]/a(b)?q=a%2Fb#tail?\x07https://[::1]/a(b)?q=a%2Fb#tail?\x1b]8;;\x07)»!',
     ]],
+    ['Сравнить («https://a.test/a» или «https://b.test/b»)?\n((https://a.test/a)/(https://b.test/b))', [
+      'Сравнить («\x1b]8;;https://a.test/a\x07https://a.test/a\x1b]8;;\x07» или «\x1b]8;;https://b.test/b\x07https://b.test/b\x1b]8;;\x07»)?',
+      '((\x1b]8;;https://a.test/a\x07https://a.test/a\x1b]8;;\x07)/(\x1b]8;;https://b.test/b\x07https://b.test/b\x1b]8;;\x07))',
+    ]],
     ['«https://example.test/\x07a»/«https://hidden.test/» https://valid.test/', [
       '«https://example.test/a»/«https://hidden.test/» \x1b]8;;https://valid.test/\x07https://valid.test/\x1b]8;;\x07',
     ]],
