@@ -874,6 +874,30 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
     'https//outer.test/?next=[https://inner.test/] \x1b]8;;https://valid.test/#end?\x07https://valid.test/#end?\x1b]8;;\x07',
     'path/to/entry?next=[nested](https://inner.test/)',
     '[\x1b]8;;https://example.test/\x07https://example.test/\x1b]8;;\x07]', '', ...tail(0), hint]);
+  const structural = [
+    ['https://valid.test/before\nДо\x1b[31\x1b]8;;\nhttps://hidden.test/', [
+      '\x1b]8;;https://valid.test/before\x07https://valid.test/before\x1b]8;;\x07', 'До',
+    ]],
+    ['До\x9b31\x9d8;;\nhttps://hidden.test/\x9c после https://valid.test/after', [
+      'До после \x1b]8;;https://valid.test/after\x07https://valid.test/after\x1b]8;;\x07',
+    ]],
+    ['См. «https://example.test/a»…\nСравнить «https://example.test/a»/«https://example.test/b»?\n«(https://[::1]/a(b)?q=a%2Fb#tail?)»!', [
+      'См. «\x1b]8;;https://example.test/a\x07https://example.test/a\x1b]8;;\x07»…',
+      'Сравнить «\x1b]8;;https://example.test/a\x07https://example.test/a\x1b]8;;\x07»/«\x1b]8;;https://example.test/b\x07https://example.test/b\x1b]8;;\x07»?',
+      '«(\x1b]8;;https://[::1]/a(b)?q=a%2Fb#tail?\x07https://[::1]/a(b)?q=a%2Fb#tail?\x1b]8;;\x07)»!',
+    ]],
+    ['«https://example.test/\x07a»/«https://hidden.test/» https://valid.test/', [
+      '«https://example.test/a»/«https://hidden.test/» \x1b]8;;https://valid.test/\x07https://valid.test/\x1b]8;;\x07',
+    ]],
+  ] as const;
+  const structuralFrames = [];
+  for (const [question] of structural) {
+    const panel = open(question, 20, 96);
+    structuralFrames.push(panel.render());
+    panel.keys('tui.select.cancel');
+    assert.deepEqual((await panel.result).details, { answer: null, cancelled: true });
+  }
+  assert.deepEqual(structuralFrames, structural.map(([, lines]) => ['Вопрос', ...lines, '', ...tail(0), hint]));
   const fallback = open(longUrl, 20, 40, 'tui', [], false, undefined, undefined, undefined, false);
   assert.deepEqual(fallback.render(), ['Вопрос', 'https://example.test/0123456789012345678', '?q=a%2Fb&n=2#tail', '', ...tail(0), hint]);
   fallback.keys('tui.select.cancel');
