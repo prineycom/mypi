@@ -1,4 +1,4 @@
-export interface AskParams { question: string; options: string[] }
+export interface AskParams { question: string; options: string[]; multiSelect?: boolean }
 
 export interface AskTui { terminal: { rows: number; columns: number }; requestRender(): void }
 
@@ -52,8 +52,9 @@ export interface AskContext {
   };
 }
 
-type AskDetails = { answer: string; custom: boolean } | { answer: null; cancelled: true } | { answer: null; error: 'no-ui' } | { answer: null; explain: true }
-  | { answer: string; custom: false; decidedBy: 'question-check'; reason: string };
+type AskDetails = { answer: string; custom: boolean } | { answer: null; cancelled: true } | { answer: null; error: 'no-ui' | 'multi-select-unsupported' }
+  | { answer: null; explain: true } | { answer: string; custom: false; decidedBy: 'question-check'; reason: string }
+  | { answers: string[]; custom: false; decidedBy: 'question-check'; reason: string };
 
 export interface AskTool {
   name: string;
@@ -427,12 +428,19 @@ export function registerAsk(pi: { registerTool(tool: AskTool): void; events?: As
       explained = false;
       if (!ctx.hasUI) return { content: [{ type: 'text', text: 'Error: mypi_ask needs the interactive Pi UI; nothing was asked.' }],
         details: { answer: null, error: 'no-ui' }, isError: true };
+      const multiSelect = params.multiSelect === true;
       const done = (details: AskDetails) => ({ content: [{ type: 'text' as const, text: JSON.stringify(details) }], details });
       const file = ctx.sessionManager?.getSessionFile();
       const pending = skip ? undefined : check?.({ toolCallId, question: params.question, options: params.options, ...(file === undefined ? {} : { file }) });
       if (pending !== undefined) {
         const taken = await pending.catch(() => undefined);
-        if (taken !== undefined) return done({ answer: taken.chosen, custom: false, decidedBy: 'question-check', reason: taken.reason });
+        if (taken !== undefined) return multiSelect
+          ? done({ answers: [taken.chosen], custom: false, decidedBy: 'question-check', reason: taken.reason })
+          : done({ answer: taken.chosen, custom: false, decidedBy: 'question-check', reason: taken.reason });
+      }
+      if (multiSelect && (ctx.mode !== 'tui' || typeof ctx.ui.custom !== 'function')) {
+        return { content: [{ type: 'text', text: 'Error: mypi_ask multi-select needs the interactive Pi panel; nothing was asked.' }],
+          details: { answer: null, error: 'multi-select-unsupported' }, isError: true };
       }
       const blocked = (data: { active: true; label: string } | { active: false }) => pi.events?.emit('herdr:blocked', data);
       blocked({ active: true, label: 'mypi_ask' });

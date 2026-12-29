@@ -511,8 +511,34 @@ test('pi extension mypi_ask returns a noise question without asking and asks whe
   assert.equal(branchReads, 0);
   assert.equal(pi.emits.length, emitted);
   assert.deepEqual(pi.calls.slice(before).map(call => (call[1] as string[]).slice(1, 3)), [['ask', 'check']]);
+  const params = { question: 'Go on?', options: ['A', 'B'], multiSelect: true };
+  for (const mode of ['tui', 'rpc']) {
+    const from = pi.calls.length;
+    const details = { answers: ['A'], custom: false, decidedBy: 'question-check', reason: 'r' };
+    assert.deepEqual(await tool.execute('call-2', params, new AbortController().signal, undefined, { ...ctx, mode }),
+      { details, content: [{ type: 'text', text: JSON.stringify(details) }] });
+    assert.deepEqual(shown, []);
+    assert.equal(branchReads, 0);
+    assert.equal(pi.emits.length, emitted);
+    assert.deepEqual(pi.calls.slice(from).map(call => (call[1] as string[]).slice(1, 3)), [['ask', 'check']]);
+  }
+  const { custom: _custom, ...dialogs } = ctx.ui;
+  for (const verdict of [{ code: 0, killed: false, stdout: '{"ask":true}\n', stderr: '' },
+    { code: 1, killed: false, stdout: '', stderr: 'failed' }]) {
+    check = verdict;
+    for (const [mode, ui] of [['rpc', ctx.ui], ['tui', dialogs]] as const) {
+      const from = pi.calls.length;
+      const unsupported = await tool.execute('call-3', params, new AbortController().signal, undefined, { ...ctx, mode, ui });
+      assert.equal(unsupported.isError, true);
+      assert.deepEqual(unsupported.details, { answer: null, error: 'multi-select-unsupported' });
+      assert.match(unsupported.content[0].text, /interactive Pi panel.*nothing was asked/i);
+      assert.deepEqual(shown, []);
+      assert.equal(branchReads, 0);
+      assert.equal(pi.emits.length, emitted);
+      assert.deepEqual(pi.calls.slice(from).map(call => (call[1] as string[]).slice(1, 3)), [['ask', 'check']]);
+    }
+  }
   ctx.mode = 'rpc';
-  check = { code: 1, killed: false, stdout: '', stderr: 'failed' };
   assert.deepEqual((await tool.execute('call-3', { question: 'Go on?', options: ['A', 'B'] }, new AbortController().signal, undefined, ctx)).details,
     { answer: 'B', custom: false });
   assert.deepEqual(shown, ['select']);
@@ -644,7 +670,7 @@ test('pi extension mypi_ask asks one question with the recommendation first and 
   assert.equal(tool.parameters.properties.options.minItems, 2);
   assert.equal(tool.parameters.properties.options.maxItems, 4);
   assert.deepEqual(tool.parameters.required, ['question', 'options']);
-  const ask = async (answers: (string | undefined)[], hasUI = true) => {
+  const ask = async (answers: (string | undefined)[], hasUI = true, multiSelect?: boolean) => {
     const selects: unknown[][] = [], inputs: unknown[][] = [];
     const signal = new AbortController().signal;
     const ctx = { hasUI, ui: {
@@ -652,7 +678,7 @@ test('pi extension mypi_ask asks one question with the recommendation first and 
       async input(...args: unknown[]) { inputs.push(args); return answers.shift(); },
     } };
     const from = pi.emits.length;
-    const result = await tool.execute('call-1', { question: 'Q?', options: ['A', 'B'] }, signal, undefined, ctx);
+    const result = await tool.execute('call-1', { question: 'Q?', options: ['A', 'B'], ...(multiSelect === undefined ? {} : { multiSelect }) }, signal, undefined, ctx);
     return { result, selects, inputs, signal, emits: pi.emits.slice(from) };
   };
   const recommended = await ask(['A (рекомендую)']);
@@ -692,6 +718,14 @@ test('pi extension mypi_ask asks one question with the recommendation first and 
   assert.deepEqual(headless.result.details, { answer: null, error: 'no-ui' });
   assert.deepEqual(headless.selects, []);
   assert.deepEqual(headless.emits, []);
+  await pi.start('startup');
+  const before = pi.calls.length;
+  const headlessMulti = await ask(['A (рекомендую)'], false, true);
+  assert.deepEqual(headlessMulti.result, headless.result);
+  assert.deepEqual(headlessMulti.selects, []);
+  assert.deepEqual(headlessMulti.inputs, []);
+  assert.deepEqual(headlessMulti.emits, []);
+  assert.deepEqual(pi.calls.slice(before), []);
   const from = pi.emits.length;
   let during: unknown[][] = [];
   const throwing = { hasUI: true, ui: {
