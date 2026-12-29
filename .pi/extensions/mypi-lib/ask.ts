@@ -13,7 +13,7 @@ export interface AskComponent { render(width: number): string[]; handleInput?(da
 export interface AskContext {
   hasUI: boolean;
   mode?: string;
-  sessionManager?: { getSessionFile(): string | undefined };
+  sessionManager?: { getSessionFile(): string | undefined; getBranch?(): readonly unknown[] };
   ui: {
     select(title: string, options: string[], opts?: { signal?: AbortSignal }): Promise<string | undefined>;
     input(title: string, placeholder?: string, opts?: { signal?: AbortSignal }): Promise<string | undefined>;
@@ -67,7 +67,31 @@ export function cellWidth(text: string): number {
 }
 
 function clean(text: string): string {
-  return text.replace(/\x1b\[[0-9;?]*[ -\/]*[@-~]|\x1b\][^\x07\x1b]*(\x07|\x1b\\)|\x1b./g, '').replace(/\t/g, '  ').replace(/[\x00-\x09\x0b-\x1f\x7f]/g, '');
+  return text.replace(/(?:\x1b\[|\x9b)[0-?]*[ -\/]*[@-~]|(?:\x1b\]|\x9d)[^\x07\x1b\x9c]*(?:\x07|\x1b\\|\x9c)|\x1b./g, '')
+    .replace(/\t/g, '  ').replace(/[\x00-\x09\x0b-\x1f\x7f-\x9f]/g, '');
+}
+
+function lastAssistantText(branch: readonly unknown[], toolCallId: string): string | undefined {
+  let reachedCurrentCall = false;
+  for (let i = branch.length - 1; i >= 0; i--) {
+    const entry = branch[i];
+    if (!entry || typeof entry !== 'object' || !('type' in entry) || entry.type !== 'message' || !('message' in entry)) continue;
+    const message = entry.message;
+    if (!message || typeof message !== 'object' || !('role' in message) || message.role !== 'assistant'
+      || !('content' in message) || !Array.isArray(message.content)) continue;
+    const parts: string[] = [];
+    for (const block of message.content as readonly unknown[]) {
+      if (!block || typeof block !== 'object' || !('type' in block)) continue;
+      if (!reachedCurrentCall && block.type === 'toolCall' && 'id' in block && block.id === toolCallId) {
+        reachedCurrentCall = true;
+        break;
+      }
+      if (block.type === 'text' && 'text' in block && typeof block.text === 'string') parts.push(block.text);
+    }
+    const text = clean(parts.join('\n'));
+    if (text.trim()) return text;
+  }
+  return undefined;
 }
 
 function chop(text: string, width: number): string[] {
@@ -113,23 +137,56 @@ function fit(text: string, width: number): string {
   return width < 1 ? '' : out + '…';
 }
 
-function askComponent(question: string, list: string[], tui: AskTui, theme: AskTheme, kb: AskKeybindings, done: (value: string | undefined) => void): AskComponent {
-  let cursor = 0, offset = 0, win = 0, lastOffset = 0;
+function askComponent(question: string, list: string[], assistantText: string | undefined, tui: AskTui, theme: AskTheme, kb: AskKeybindings,
+  done: (value: string | undefined) => void): AskComponent {
+  let cursor = 0, offset = 0;
+  let questionWin: number | undefined, questionLastOffset = 0;
+  let reading = false, messageOffset = 0;
+  const questionMoves: (-1 | 1)[] = [];
+  const messageMoves: (-1 | 1 | 'pageUp' | 'pageDown')[] = [];
   let cachedWidth: number | undefined, cachedRows: number | undefined, cachedLines: string[] | undefined;
   const invalidate = () => { cachedWidth = undefined; cachedRows = undefined; cachedLines = undefined; };
   const dim = (text: string) => theme.fg('dim', text);
+  const applyQuestionMoves = () => {
+    if (questionWin === undefined) return;
+    if (questionWin > 0) {
+      offset = Math.min(offset, questionLastOffset);
+      for (const move of questionMoves) offset = Math.max(0, Math.min(questionLastOffset, offset + move * questionWin));
+    }
+    questionMoves.length = 0;
+  };
   return {
     capturesViewportInput: true,
     render(width: number): string[] {
       const rows = tui.terminal.rows;
       if (cachedLines && cachedWidth === width && cachedRows === rows) return cachedLines;
       const limit = rows > 0 ? Math.min(Math.max(1, rows - 2), Math.max(Math.floor(2 * rows / 3), list.length + 2)) : 0;
-      const optionRows = Math.min(list.length, Math.max(1, limit - 2));
       const hint = limit >= 2;
-      const textRows = limit - optionRows - Number(hint);
       const out: string[] = [];
+      if (reading && assistantText !== undefined) {
+        const title = limit >= 3;
+        const messageWin = limit - Number(title) - Number(hint);
+        if (messageWin > 0) {
+          const lines = wrapQuestion(assistantText, width);
+          const messageLastOffset = Math.max(0, lines.length - messageWin);
+          messageOffset = Math.min(messageOffset, messageLastOffset);
+          for (const move of messageMoves) {
+            const delta = move === 'pageUp' ? -messageWin : move === 'pageDown' ? messageWin : move;
+            messageOffset = Math.max(0, Math.min(messageLastOffset, messageOffset + delta));
+          }
+          messageMoves.length = 0;
+          if (title) out.push(theme.fg('accent', theme.bold(fit('Последнее сообщение агента', width))));
+          out.push(...lines.slice(messageOffset, messageOffset + messageWin).map(line => fit(line, width)));
+          if (hint) out.push(dim(fit('↑↓ PgUp/PgDn · Esc к списку', width)));
+        }
+        cachedWidth = width;
+        cachedRows = rows;
+        cachedLines = out;
+        return cachedLines;
+      }
+      const optionRows = Math.min(list.length, Math.max(1, limit - 2));
+      const textRows = limit - optionRows - Number(hint);
       let arrows = '';
-      win = 0;
       if (textRows > 0) {
         let lines = wrapQuestion(question, width);
         const title = textRows >= 2;
@@ -139,17 +196,20 @@ function askComponent(question: string, list: string[], tui: AskTui, theme: AskT
           if (readable.length > 0) lines = readable;
         }
         const footer = lines.length > space && space >= 2;
-        win = Math.min(space - Number(footer), lines.length);
-        lastOffset = lines.length - win;
-        offset = Math.min(offset, lastOffset);
-        const below = lastOffset - offset;
+        questionWin = Math.min(space - Number(footer), lines.length);
+        questionLastOffset = lines.length - questionWin;
+        applyQuestionMoves();
+        const below = questionLastOffset - offset;
         if (title) out.push(theme.fg('accent', theme.bold(fit(offset ? `Вопрос · ↑ ещё ${offset} строк` : 'Вопрос', width))));
-        out.push(...lines.slice(offset, offset + win).map(line => fit(line, width)));
+        out.push(...lines.slice(offset, offset + questionWin).map(line => fit(line, width)));
         if (footer) out.push(dim(fit(below ? `↓ ещё ${below} строк` : '— конец вопроса —', width)));
         else {
           arrows = (offset && !title ? '↑' : '') + (below ? '↓' : '');
           if (lines.length < space) out.push('');
         }
+      } else {
+        questionWin = 0;
+        applyQuestionMoves();
       }
       if (limit > 0) {
         const start = Math.min(list.length - optionRows, Math.max(0, cursor - Math.floor((optionRows - 1) / 2)));
@@ -160,20 +220,40 @@ function askComponent(question: string, list: string[], tui: AskTui, theme: AskT
           out.push(selected ? theme.fg('accent', width === 1 ? '›' : line) : line);
         }
       }
-      if (hint) out.push(dim(fit('↑↓ выбор · ←→ текст · Enter · Esc' + (arrows ? ` · ${arrows}` : ''), width)));
+      if (hint) {
+        if (assistantText === undefined) out.push(dim(fit('↑↓ выбор · ←→ текст · Enter · Esc' + (arrows ? ` · ${arrows}` : ''), width)));
+        else {
+          const suffix = arrows ? ` ${arrows}` : '';
+          const full = '↑↓ выбор ←→ текст Enter Esc Tab агент' + suffix;
+          out.push(dim(fit(cellWidth(full) <= width ? full : '↑↓ ←→ Enter Esc Tab' + suffix, width)));
+        }
+      }
       cachedWidth = width;
       cachedRows = rows;
       cachedLines = out;
       return cachedLines;
     },
     handleInput(data: string): void {
-      if (kb.matches(data, 'tui.select.up')) cursor = (cursor - 1 + list.length) % list.length;
+      if (reading) {
+        if (kb.matches(data, 'tui.select.cancel')) { reading = false; messageMoves.length = 0; }
+        else if (kb.matches(data, 'tui.select.up')) messageMoves.push(-1);
+        else if (kb.matches(data, 'tui.select.down')) messageMoves.push(1);
+        else if (kb.matches(data, 'tui.select.pageUp')) messageMoves.push('pageUp');
+        else if (kb.matches(data, 'tui.select.pageDown')) messageMoves.push('pageDown');
+        else return;
+      } else if (kb.matches(data, 'tui.select.up')) cursor = (cursor - 1 + list.length) % list.length;
       else if (kb.matches(data, 'tui.select.down')) cursor = (cursor + 1) % list.length;
-      else if (kb.matches(data, 'tui.editor.cursorLeft') || kb.matches(data, 'tui.select.pageUp')) offset = Math.max(0, offset - win);
-      else if (kb.matches(data, 'tui.editor.cursorRight') || kb.matches(data, 'tui.select.pageDown')) offset = Math.min(lastOffset, offset + win);
+      else if (kb.matches(data, 'tui.editor.cursorLeft') || kb.matches(data, 'tui.select.pageUp')) questionMoves.push(-1);
+      else if (kb.matches(data, 'tui.editor.cursorRight') || kb.matches(data, 'tui.select.pageDown')) questionMoves.push(1);
       else if (kb.matches(data, 'tui.select.confirm')) { done(list[cursor]); return; }
       else if (kb.matches(data, 'tui.select.cancel')) { done(undefined); return; }
-      else return;
+      else if (assistantText !== undefined && kb.matches(data, 'tui.input.tab')) {
+        applyQuestionMoves();
+        questionWin = undefined;
+        reading = true;
+        messageOffset = 0;
+        messageMoves.length = 0;
+      } else return;
       invalidate();
       tui.requestRender();
     },
@@ -219,6 +299,9 @@ export function registerAsk(pi: { registerTool(tool: AskTool): void; events?: As
         const choose = async (): Promise<string | undefined> => {
           if (ctx.mode !== 'tui' || typeof ctx.ui.custom !== 'function') return ctx.ui.select(params.question, list, { signal });
           if (signal.aborted) return undefined;
+          let branch: readonly unknown[];
+          try { branch = ctx.sessionManager?.getBranch?.() ?? []; } catch { branch = []; }
+          const assistantText = lastAssistantText(branch, toolCallId);
           return ctx.ui.custom<string | undefined>((tui, theme, kb, finish) => {
             let finished = false;
             const close = (value: string | undefined) => {
@@ -229,7 +312,7 @@ export function registerAsk(pi: { registerTool(tool: AskTool): void; events?: As
             };
             const abort = () => close(undefined);
             signal.addEventListener('abort', abort, { once: true });
-            return askComponent(params.question, list, tui, theme, kb, close);
+            return askComponent(params.question, list, assistantText, tui, theme, kb, close);
           }, { blocked: { kind: 'question', message: 'mypi_ask' } });
         };
         const choice = await choose();
