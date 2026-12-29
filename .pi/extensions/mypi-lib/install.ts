@@ -340,7 +340,7 @@ export function install(pi: ExtensionAPI, root: string, serve: ServeEvents, runt
   registerAsk(pi, async d => {
     if (key === undefined || registered === undefined) return;
     await pi.exec('node', [cli, 'journal', 'add', '--kind', 'decision', '--data', JSON.stringify({ by: 'engineer', question: d.question, options: d.options,
-      chosen: d.answer, session: registered }), '-s', scopeReference(key)], { cwd: root, timeout: 5000 });
+      chosen: Array.isArray(d.answer) ? JSON.stringify(d.answer) : d.answer, session: registered }), '-s', scopeReference(key)], { cwd: root, timeout: 5000 });
   }, ({ toolCallId, question, options, file }) => {
     if (registered === undefined) return undefined;
     const id = registered;

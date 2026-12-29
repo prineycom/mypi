@@ -670,6 +670,13 @@ test('pi extension mypi_ask asks one question with the recommendation first and 
   assert.equal(tool.parameters.properties.options.minItems, 2);
   assert.equal(tool.parameters.properties.options.maxItems, 4);
   assert.deepEqual(tool.parameters.required, ['question', 'options']);
+  assert.equal(tool.parameters.additionalProperties, false);
+  assert.equal(tool.parameters.properties.multiSelect?.type, 'boolean');
+  assert.match(tool.parameters.properties.multiSelect.description, /compatible options.*TUI.*not for approvals/i);
+  assert.match(tool.description, /multiSelect: true.*compatible options.*TUI.*never for approvals/);
+  assert.match(tool.description, /\{answers,custom:false\}.*\{answers,custom:false,decidedBy:"question-check",reason\}/);
+  assert.match(tool.description, /same options and multiSelect/);
+  assert.match(tool.description, /multi-select-unsupported/);
   const ask = async (answers: (string | undefined)[], hasUI = true, multiSelect?: boolean) => {
     const selects: unknown[][] = [], inputs: unknown[][] = [];
     const signal = new AbortController().signal;
@@ -756,7 +763,7 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
   const tool = pi.tools.get('mypi_ask');
   const threeCellGrapheme = 'किः';
   const open = (question: string, rows = 20, columns = 40, mode = 'tui', answers: (string | number | undefined)[] = [], preAborted = false, options = ['A', 'B'],
-    sessionManager?: { getSessionFile(): string | undefined; getBranch?(): readonly unknown[] }, altBinding?: { id: string; key: string }) => {
+    sessionManager?: { getSessionFile(): string | undefined; getBranch?(): readonly unknown[] }, altBinding?: { id: string; key: string }, multiSelect?: boolean) => {
     const inputs: unknown[][] = [], selects: unknown[][] = [];
     const seen: { opts?: unknown; renders: number; customs: number; finishes: number; reads: number; component?: any } =
       { renders: 0, customs: 0, finishes: 0, reads: 0 };
@@ -809,7 +816,7 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
       }
     }
     const askEditorHost = { Editor, CURSOR_MARKER: marker, visibleWidth: (grapheme: string) => grapheme === threeCellGrapheme ? 3 : cellWidth(grapheme),
-      matchesKey: (data: string, key: string) => key === 'escape' ? data === '\x1b' : key === 'alt+m' && (data === '\x1bm' || data === '\x1b[109;3u') };
+      matchesKey: (data: string, key: string) => key === 'space' ? data === ' ' : key === 'escape' ? data === '\x1b' : key === 'alt+m' && (data === '\x1bm' || data === '\x1b[109;3u') };
     const ctx = { hasUI: true, mode, askEditorHost, sessionManager: sessionManager && {
       getSessionFile: () => sessionManager.getSessionFile(),
       getBranch: sessionManager.getBranch && (() => { seen.reads++; return sessionManager.getBranch!(); }),
@@ -835,7 +842,7 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
     } };
     if (preAborted) controller.abort();
     const from = pi.emits.length;
-    const result = tool.execute('call-1', { question, options }, controller.signal, undefined, ctx);
+    const result = tool.execute('call-1', { question, options, ...(multiSelect === undefined ? {} : { multiSelect }) }, controller.signal, undefined, ctx);
     const keys = (...ids: string[]) => { for (const id of ids) seen.component.handleInput(id); };
     const emits = () => pi.emits.slice(from);
     return { result, inputs, selects, seen, controller, keys, emits, terminal, editors, marker, render: (width = terminal.columns) => seen.component.render(width) as string[] };
@@ -1245,6 +1252,78 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
   await pi.start('startup');
   const original = pi.state.result;
   pi.state.result = (command, args) => args[1] === 'ask' ? { code: 0, killed: false, stdout: '{"ask":true}\n', stderr: '' } : original(command, args);
+  const multiCheck = (question: string, options: string[]) => ['node', [cli, 'ask', 'check', '--agent', 'pi', '--native-id', 's1', '--call', 'call-1',
+    '--question', question, '--options', JSON.stringify(options)], { cwd: root, timeout: 20000 }];
+  const journal = (question: string, options: string[], chosen: string) => ['node', [cli, 'journal', 'add', '--kind', 'decision', '--data',
+    JSON.stringify({ by: 'engineer', question, options, chosen, session: 's1' }), '-s', 'task:MP-12'], { cwd: root, timeout: 5000 }];
+  const multiQuestion = 'Что приложить?';
+  const attachments = ['Тесты', 'Снимок', 'Лог'];
+  const upOption = 'tui.select.up', downOption = 'tui.select.down';
+  const fromMulti = pi.calls.length;
+  const multi = open(multiQuestion, 20, 40, 'tui', [], false, attachments, undefined, undefined, true);
+  await settled();
+  const unchecked = multi.render();
+  assert.deepEqual(unchecked.slice(-6, -1), tail(0, ['[ ] Тесты (рекомендую)', '[ ] Снимок', '[ ] Лог', ...choices.slice(2)]));
+  assert.match(unchecked.at(-1)!, /Пробел отметить/);
+  multi.keys(enter, '  ', 'two words', '\x1b[200~ \x1b[201~');
+  assert.equal(multi.render(), unchecked);
+  assert.equal(multi.seen.finishes, 0);
+  multi.keys(' ');
+  assert.ok(multi.render().includes('› [x] Тесты (рекомендую)'));
+  multi.keys(' ');
+  assert.deepEqual(multi.render(), unchecked);
+  multi.keys(downOption, downOption, ' ', upOption, ' ', upOption);
+  assert.deepEqual(multi.render().slice(-6, -1), tail(0, ['[ ] Тесты (рекомендую)', '[x] Снимок', '[x] Лог', ...choices.slice(2)]));
+  assert.match(multi.render(80).at(-1)!, /Пробел ±.*Enter отправить/);
+  assert.deepEqual(pi.calls.slice(fromMulti), [multiCheck(multiQuestion, attachments)]);
+  assert.deepEqual(multi.emits(), [pair[0]]);
+  assert.equal(multi.seen.finishes, 0);
+  multi.keys(enter);
+  const attachmentDetails = { answers: ['Снимок', 'Лог'], custom: false };
+  assert.deepEqual(await multi.result, { details: attachmentDetails, content: [{ type: 'text', text: JSON.stringify(attachmentDetails) }] });
+  assert.deepEqual(multi.inputs, []);
+  assert.deepEqual(multi.selects, []);
+  assert.equal(multi.seen.finishes, 1);
+  assert.deepEqual(multi.emits(), pair);
+  assert.deepEqual(pi.calls.slice(fromMulti), [multiCheck(multiQuestion, attachments), journal(multiQuestion, attachments, '["Снимок","Лог"]')]);
+
+  const label = 'Длинное имя '.repeat(4) + '"кавычки", \\ и\nновая строка';
+  const duplicates = ['A', label, label];
+  for (const remove of [true, false]) {
+    const before = pi.calls.length;
+    const panel = open(multiQuestion, 20, 40, 'tui', [], false, duplicates, undefined, undefined, true);
+    await settled();
+    panel.keys(downOption, ' ', downOption, ' ');
+    if (remove) panel.keys(' ');
+    const frame = panel.render();
+    assert.match(frame.at(-5)!, /^  \[x\] Длинное имя .+…$/);
+    assert.match(frame.at(-4)!, remove ? /^› \[ \] Длинное имя .+…$/ : /^› \[x\] Длинное имя .+…$/);
+    panel.keys(enter);
+    const expected = remove ? [label] : [label, label];
+    const details = { answers: expected, custom: false };
+    assert.deepEqual(await panel.result, { details, content: [{ type: 'text', text: JSON.stringify(details) }] });
+    const journalCall = pi.calls[before + 1]!;
+    assert.deepEqual(pi.calls.slice(before), [multiCheck(multiQuestion, duplicates), journal(multiQuestion, duplicates, JSON.stringify(expected))]);
+    const chosen = JSON.parse((journalCall[1] as string[])[6]!).chosen;
+    assert.equal(typeof chosen, 'string');
+    assert.equal(chosen, JSON.stringify(expected));
+    assert.deepEqual(JSON.parse(chosen), expected);
+  }
+
+  for (const [flag, options] of [[undefined, ['Согласовать', 'Правки']], [false, ['Одобрить', 'Замечания', 'Стоп']]] as const) {
+    const before = pi.calls.length;
+    const panel = open('Q?', 20, 40, 'tui', [], false, [...options], undefined, undefined, flag);
+    await settled();
+    panel.keys(' ', downOption);
+    assert.deepEqual(panel.render().slice(-options.length - 3), [...tail(1, [options[0] + ' (рекомендую)', ...options.slice(1), ...choices.slice(2)]), hint]);
+    panel.keys(enter);
+    const details = { answer: options[1], custom: false };
+    assert.deepEqual(await panel.result, { details, content: [{ type: 'text', text: JSON.stringify(details) }] });
+    assert.equal(panel.seen.finishes, 1);
+    assert.deepEqual(panel.emits(), pair);
+    assert.deepEqual(pi.calls.slice(before), [multiCheck('Q?', [...options]), journal('Q?', [...options], options[1])]);
+  }
+
   const matching = ['Пример', 'Свой ответ'];
   const rpcLabels = ['Пример (рекомендую)', 'Свой ответ (вариант 2)', choices[2], choices[3]];
   const custom = 'Первый.\n\n| Второй.';

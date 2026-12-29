@@ -24,7 +24,7 @@ interface AskEditorHost {
     borderColor(text: string): string;
     selectList: Record<'selectedPrefix' | 'selectedText' | 'description' | 'scrollInfo' | 'noMatch', (text: string) => string>;
   }) => AskEditor;
-  matchesKey(data: string, key: 'escape' | 'alt+m'): boolean;
+  matchesKey(data: string, key: 'escape' | 'alt+m' | 'space'): boolean;
   visibleWidth(text: string): number;
   CURSOR_MARKER: string;
 }
@@ -54,7 +54,7 @@ export interface AskContext {
 
 type AskDetails = { answer: string; custom: boolean } | { answer: null; cancelled: true } | { answer: null; error: 'no-ui' | 'multi-select-unsupported' }
   | { answer: null; explain: true } | { answer: string; custom: false; decidedBy: 'question-check'; reason: string }
-  | { answers: string[]; custom: false; decidedBy: 'question-check'; reason: string };
+  | { answers: string[]; custom: false } | { answers: string[]; custom: false; decidedBy: 'question-check'; reason: string };
 
 export interface AskTool {
   name: string;
@@ -191,12 +191,13 @@ function fit(text: string, width: number): string {
   return width < 1 ? '' : out + '…';
 }
 
-type AskChoice = number | { typed: string } | undefined;
+type AskChoice = number | { typed: string } | { indices: number[] } | undefined;
 
 const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 
-function askComponent(question: string, list: string[], assistantText: string | undefined, tui: AskTui, theme: AskTheme, kb: AskKeybindings,
+function askComponent(question: string, list: string[], multiSelect: boolean, assistantText: string | undefined, tui: AskTui, theme: AskTheme, kb: AskKeybindings,
   host: AskEditorHost, done: (value: AskChoice) => void): AskComponent {
+  const marked = new Set<number>();
   let cursor = 0, offset = 0;
   let questionWin: number | undefined, questionLastOffset = 0;
   let reading = false, messageOffset = 0;
@@ -332,12 +333,18 @@ function askComponent(question: string, list: string[], assistantText: string | 
         for (let index = start; index < start + optionRows; index++) {
           const selected = index === cursor;
           const label = clean(list[index]!).replaceAll('\n', ' ');
-          const line = fit((selected ? '› ' : '  ') + label, width);
+          const checkbox = multiSelect && index < list.length - 2 ? (marked.has(index) ? '[x] ' : '[ ] ') : '';
+          const line = fit((selected ? '› ' : '  ') + checkbox + label, width);
           out.push(selected ? theme.fg('accent', width === 1 ? '›' : line) : line);
         }
       }
       if (hint) {
-        if (assistantText === undefined) out.push(dim(fit('↑↓ выбор · ←→ текст · Enter · Esc' + (arrows ? ` · ${arrows}` : ''), width)));
+        if (multiSelect) {
+          const action = cursor === list.length - 1 ? 'Enter свой ответ' : cursor === list.length - 2 ? 'Enter пояснить'
+            : marked.size ? 'Пробел ± · Enter отправить' : 'Пробел отметить';
+          const readHint = assistantText === undefined ? '' : ' Tab';
+          out.push(dim(fit(`↑↓ ←→ ${action} · Esc${readHint}${arrows ? ` ${arrows}` : ''}`, width)));
+        } else if (assistantText === undefined) out.push(dim(fit('↑↓ выбор · ←→ текст · Enter · Esc' + (arrows ? ` · ${arrows}` : ''), width)));
         else {
           const suffix = arrows ? ` ${arrows}` : '';
           const full = '↑↓ выбор ←→ текст Enter Esc Tab агент' + suffix;
@@ -365,11 +372,18 @@ function askComponent(question: string, list: string[], assistantText: string | 
           if (editorLayoutWidth !== layoutWidth) renderEditor(editor, layoutWidth + 1);
           editor.handleInput(data);
         }
+      } else if (multiSelect && host.matchesKey(data, 'space')) {
+        if (cursor >= list.length - 2) return;
+        if (!marked.delete(cursor)) marked.add(cursor);
       } else if (kb.matches(data, 'tui.select.up')) cursor = (cursor - 1 + list.length) % list.length;
       else if (kb.matches(data, 'tui.select.down')) cursor = (cursor + 1) % list.length;
       else if (kb.matches(data, 'tui.editor.cursorLeft') || kb.matches(data, 'tui.select.pageUp')) questionMoves.push(-1);
       else if (kb.matches(data, 'tui.editor.cursorRight') || kb.matches(data, 'tui.select.pageDown')) questionMoves.push(1);
       else if (kb.matches(data, 'tui.select.confirm')) {
+        if (multiSelect && cursor < list.length - 2) {
+          if (marked.size) done({ indices: [...marked].sort((a, b) => a - b) });
+          return;
+        }
         if (cursor !== list.length - 1) { done(cursor); return; }
         if (!editor) {
           editor = new host.Editor(tui, {
@@ -406,18 +420,19 @@ function askComponent(question: string, list: string[], assistantText: string | 
 }
 
 export function registerAsk(pi: { registerTool(tool: AskTool): void; events?: AskEvents },
-  onAnswer?: (d: { question: string; options: string[]; answer: string }) => Promise<void>,
+  onAnswer?: (d: { question: string; options: string[]; answer: string | string[] }) => Promise<void>,
   check?: (d: { toolCallId: string; question: string; options: string[]; file?: string }) => Promise<{ chosen: string; reason: string } | undefined> | undefined): void {
   let explained = false;
   pi.registerTool({
     name: 'mypi_ask',
     label: 'mypi ask',
-    description: 'Ask the engineer one question and wait for the answer. options: 2–4 short labels, the recommended one first; the tool marks it «(рекомендую)» and adds «Не понимаю вопрос — поясни» and «Свой ответ» for a typed answer. Write question as short paragraphs separated by a blank line: the facts first, then one line of reasoning per option; the engineer may read it on a phone-sized screen. Returns {"answer","custom"}; {"answer":null,"explain":true} when the engineer does not understand the question — not an answer and not a cancel: record nothing and call mypi_ask again for the same decision with the same options, the question rewritten in plain words: the context, each term explained, what each option leads to for the engineer, and the recommendation; {"answer":null,"cancelled":true} when the engineer cancels — then stop; record no answer to it. Only when the project turns the question check on (questionCheckThreshold below 1 in flow.json), a noise question may return without asking: {answer, custom:false, decidedBy:"question-check", reason} — proceed with that answer and list it as «решено без вас» or «принято без вас» (docs/PIPELINE.md); the re-ask after explain is always shown.',
+    description: 'Ask the engineer one question and wait for the answer. options: 2–4 short labels, the recommended one first; the tool marks it «(рекомендую)» and adds «Не понимаю вопрос — поясни» and «Свой ответ» for a typed answer. Use multiSelect: true only for compatible options that can be combined in the Pi TUI, never for approvals. Omit it or pass false for single choice. Write question as short paragraphs separated by a blank line: the facts first, then one line of reasoning per option; the engineer may read it on a phone-sized screen. Returns {"answer","custom"} for a single or typed answer, or {answers,custom:false} for marked options in list order. Returns {"answer":null,"explain":true} when the engineer does not understand the question — not an answer and not a cancel: record nothing and call mypi_ask again for the same decision with the same options and multiSelect, the question rewritten in plain words: the context, each term explained, what each option leads to for the engineer, and the recommendation; {"answer":null,"cancelled":true} when the engineer cancels — then stop; record no answer to it. Only when the project turns the question check on (questionCheckThreshold below 1 in flow.json), a noise question may return without asking: {answer,custom:false,decidedBy:"question-check",reason} or, for multi-select, {answers,custom:false,decidedBy:"question-check",reason} with the recommendation alone — proceed with that answer and list it as «решено без вас» or «принято без вас» (docs/PIPELINE.md); the re-ask after explain skips the check. If a multi-select question needs an answer but there is no Pi TUI panel, it returns {answer:null,error:"multi-select-unsupported"} without asking. A session with no UI returns {answer:null,error:"no-ui"} before the check.',
     parameters: {
       type: 'object',
       properties: {
         question: { type: 'string', description: 'The question: short paragraphs separated by a blank line — the facts, then one line per option' },
         options: { type: 'array', items: { type: 'string' }, minItems: 2, maxItems: 4, description: 'Option labels, the recommended one first' },
+        multiSelect: { type: 'boolean', description: 'True only for compatible options in the Pi TUI, not for approvals. Omit or set false for single choice.' },
       },
       required: ['question', 'options'],
       additionalProperties: false,
@@ -479,11 +494,16 @@ export function registerAsk(pi: { registerTool(tool: AskTool): void; events?: As
             };
             const abort = () => close(undefined);
             signal.addEventListener('abort', abort, { once: true });
-            return askComponent(params.question, list, assistantText, tui, theme, kb, host, close);
+            return askComponent(params.question, list, multiSelect, assistantText, tui, theme, kb, host, close);
           }, { blocked: { kind: 'question', message: 'mypi_ask' } });
         };
         const choice = await choose();
         if (choice === undefined) return cancelled;
+        if (typeof choice === 'object' && 'indices' in choice) {
+          const answers = choice.indices.map(index => params.options[index]!);
+          await onAnswer?.({ question: params.question, options: params.options, answer: answers }).catch(() => undefined);
+          return done({ answers, custom: false });
+        }
         const index = typeof choice === 'number' ? choice : list.length - 1;
         if (index === list.length - 2) {
           explained = true;
