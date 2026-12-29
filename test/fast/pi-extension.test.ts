@@ -1112,18 +1112,38 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
   }
   resizeReading.terminal.rows = 8;
   assert.deepEqual(resizeReading.render(), [messageTitle, ...messageLines.slice(0, 4), messageHint]);
-  resizeReading.keys(escape);
+  resizeReading.keys(escape, 'tui.select.pageDown');
+  assert.deepEqual(resizeReading.render(), [readable[7], ...tail(1), contextHint + ' ↑↓']);
+  resizeReading.keys(tab);
+  assert.deepEqual(resizeReading.render(), [messageTitle, ...messageLines.slice(0, 4), messageHint]);
+  resizeReading.keys(escape, 'tui.select.pageUp');
   assert.deepEqual(resizeReading.render(), [readable[6], ...tail(1), contextHint + ' ↑↓']);
   const narrowList = resizeReading.render(25);
   within(narrowList, 6, 25);
   assert.equal(narrowList.at(-1), '↑↓ ←→ Enter Esc Tab ↑↓');
+  resizeReading.keys(tab);
   resizeReading.terminal.rows = 4;
+  assert.deepEqual(resizeReading.render(), [messageLines[0], messageHint]);
+  resizeReading.keys(escape, 'tui.select.pageDown');
   for (const cursor of [1, 2, 3, 0]) {
     assert.deepEqual(resizeReading.render(), [tail(cursor)[cursor], contextHint]);
     resizeReading.keys('tui.select.down');
   }
   resizeReading.terminal.rows = 20;
   assert.deepEqual(resizeReading.render(), saved);
+  resizeReading.terminal.rows = 8;
+  const narrowQuestion = wrapQuestion(question, 25).filter(line => line.trim() !== '');
+  resizeReading.render(25);
+  resizeReading.keys(...narrowQuestion.map(() => 'tui.select.pageDown'));
+  assert.equal(resizeReading.render(25)[0], narrowQuestion.at(-1));
+  resizeReading.keys(tab);
+  resizeReading.render(40);
+  resizeReading.keys(escape, 'tui.select.pageUp');
+  const beforeLast = [readable.at(-2), ...tail(1), contextHint + ' ↑↓'];
+  assert.deepEqual(resizeReading.render(), beforeLast);
+  resizeReading.keys('tui.select.pageDown', 'tui.select.pageDown', 'tui.select.pageUp');
+  assert.deepEqual(resizeReading.render(), beforeLast);
+  resizeReading.terminal.rows = 20;
   resizeReading.keys(tab);
   assert.deepEqual(resizeReading.render(), [messageTitle, ...messageLines.slice(0, 11), messageHint]);
   resizeReading.keys(escape, enter);
