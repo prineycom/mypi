@@ -202,19 +202,38 @@ function askComponent(question: string, list: string[], multiSelect: boolean, as
   const confirmKeys = multiSelect ? kb.getKeys(confirm) : [];
   const listMoves = ['tui.select.up', 'tui.select.down', 'tui.editor.cursorLeft', 'tui.select.pageUp', 'tui.editor.cursorRight', 'tui.select.pageDown'];
   const cancel = 'tui.select.cancel', tab = 'tui.input.tab';
-  const listActions = [...listMoves, cancel, ...(assistantText === undefined ? [] : [tab])];
-  const claimed = (data: string) => listActions.some(id => kb.matches(data, id));
+  const readerActions = assistantText === undefined ? [] : [tab];
+  const listActions = [...listMoves, cancel, ...readerActions];
+  const claims = (actions: string[], data: string) => actions.some(id => kb.matches(data, id));
+  const claimed = (data: string) => claims(listActions, data);
+  const keyId = (key: string) => key.toLowerCase().replace(/(^|\+)return$/, '$1enter').replace(/(^|\+)esc$/, '$1escape').split('+').sort().join('+');
+  const sharesKey = (actions: string[], key: string) => actions.some(id => kb.getKeys(id).some(other => keyId(other) === keyId(key)));
+  const available = (actions: string[], key: string) => !host.matchesKey(' ', key) && !sharesKey(actions, key);
+  const cancelKeys = multiSelect ? kb.getKeys(cancel) : [];
+  const availableCancel = cancelKeys.filter(key => available(listMoves, key));
+  const escapeInputs = ['\x1b', '\x1b[27u'];
+  const cancelClaims = [...listMoves, confirm, ...readerActions];
+  const cancelFallback = availableCancel.length === 0 && cancelKeys.some(key => host.matchesKey(' ', key))
+    ? escapeInputs.every(data => !claims(cancelClaims, data)) ? 'escape'
+      : ['\x03', '\x1b[99;5u'].every(data => !claims(cancelClaims, data)) ? 'ctrl+c' : undefined
+    : undefined;
+  const cancels = (data: string) => kb.matches(data, cancel)
+    || (cancelFallback !== undefined && host.matchesKey(data, cancelFallback) && !claims(cancelClaims, data));
   const kittyEnter = '\x1b[13u';
-  const enterFallback = confirmKeys.length === 1 && host.matchesKey(' ', confirmKeys[0]!) && !claimed('\r') && !claimed(kittyEnter);
+  const availableConfirm = confirmKeys.filter(key => available(listActions, key));
+  const enterFallback = availableConfirm.length === 0
+    && confirmKeys.some(key => host.matchesKey(' ', key) || sharesKey(readerActions, key))
+    && !claimed('\r') && !claimed(kittyEnter);
   const confirms = (data: string) => (kb.matches(data, confirm) || (enterFallback && host.matchesKey(data, 'enter'))) && !claimed(data);
-  const keyId = (key: string) => host.matchesKey('\x1b', key) ? 'escape' : key.toLowerCase().replace(/(^|\+)return$/, '$1enter').split('+').sort().join('+');
-  const confirmHint = !multiSelect ? undefined : confirms('\r') && confirms(kittyEnter) ? 'Enter' : confirmKeys.find(key =>
-    !host.matchesKey(' ', key) && !host.matchesKey(kittyEnter, key) && !listActions.some(id => kb.getKeys(id).some(other => keyId(other) === keyId(key))));
+  const confirmHint = !multiSelect ? undefined : confirms('\r') && confirms(kittyEnter) ? 'Enter'
+    : availableConfirm.find(key => keyId(key) !== 'enter' && (keyId(key) !== 'escape' || escapeInputs.every(confirms)));
   const confirmsWithEscape = confirmHint !== undefined && host.matchesKey('\x1b[27u', confirmHint);
   const listMove = (data: string) => listMoves.find(id => kb.matches(data, id));
   const choiceHint = multiSelect && listMove('\x1b[A') === 'tui.select.up' && listMove('\x1b[B') === 'tui.select.down' ? ' ↑↓' : '';
   const scrollHint = multiSelect && listMove('\x1b[D') === 'tui.editor.cursorLeft' && listMove('\x1b[C') === 'tui.editor.cursorRight' ? ' ←→' : '';
-  const cancelHint = multiSelect && ['\x1b', '\x1b[27u'].every(data => kb.matches(data, cancel) && !listMove(data)) ? ' Esc' : '';
+  const cancelKey = multiSelect && escapeInputs.every(data => cancels(data) && !listMove(data)) ? 'Esc'
+    : cancelFallback ?? availableCancel.find(key => keyId(key) !== 'escape');
+  const cancelHint = cancelKey ? ` ${cancelKey}` : '';
   const readerHint = multiSelect && assistantText !== undefined && ['\t', '\x1b[9u'].every(data =>
     kb.matches(data, tab) && !kb.matches(data, cancel) && !listMove(data)) ? ' Tab' : '';
   let cursor = 0, offset = 0;
@@ -430,7 +449,7 @@ function askComponent(question: string, list: string[], multiSelect: boolean, as
         questionWin = undefined;
         editing = true;
       }
-      else if (kb.matches(data, 'tui.select.cancel')) { done(undefined); return; }
+      else if (cancels(data)) { done(undefined); return; }
       else if (assistantText !== undefined && kb.matches(data, 'tui.input.tab')) {
         applyQuestionMoves();
         questionWin = undefined;

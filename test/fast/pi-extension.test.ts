@@ -822,7 +822,7 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
         case 'enter': case 'return': return data === '\r' || data === '\x1b[13u';
         case 'shift+enter': case 'shift+return': return data === '\x1b[13;2u';
         case 'escape': case 'esc': return data === '\x1b' || data === '\x1b[27u';
-        case 'ctrl+c': return data === '\x03';
+        case 'ctrl+c': return data === '\x03' || data === '\x1b[99;5u';
         case 'ctrl+m': return data === '\r' || data === '\x1b[109;5u';
         case 'tab': return data === '\t' || data === '\x1b[9u';
         case 'up': return data === '\x1b[A';
@@ -1493,6 +1493,127 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
     assert.equal(claimedEnter.seen.finishes, 1);
     assert.deepEqual((await claimedEnter.result).details, { answer: null, cancelled: true });
   }
+
+  for (const [moves, cancelKey] of [[[], '\x1b'], [[upOption], '\x1b[27u'], [[upOption, upOption], '\x1b']] as const) {
+    const before = pi.calls.length;
+    const spaceCancel = openWithConfirm(['enter'], true, { [escape]: ['space'] });
+    await settled();
+    spaceCancel.keys(' ', ...moves);
+    if (moves.length) spaceCancel.keys(' ');
+    assert.equal(spaceCancel.seen.finishes, 0);
+    assert.equal(spaceCancel.editors.length, 0);
+    assert.ok(spaceCancel.render(80).includes(`${moves.length ? ' ' : '›'} [x] A (рекомендую)`));
+    assert.match(spaceCancel.render(80).at(-1)!, /\bEsc\b/);
+    spaceCancel.keys(cancelKey, cancelKey);
+    assert.equal(spaceCancel.seen.finishes, 1);
+    assert.deepEqual((await spaceCancel.result).details, { answer: null, cancelled: true });
+    assert.deepEqual(spaceCancel.emits(), pair);
+    assert.deepEqual(pi.calls.slice(before), [multiCheck('Q?', ['A', 'B'])]);
+  }
+
+  for (const [cancelKeys, key, hintText] of [[['space', 'x'], 'x', /\bx\b/], [['space'], '\x1b[99;5u', /ctrl\+c/i]] as const) {
+    const before = pi.calls.length;
+    const otherCancel = openWithConfirm(['esc'], true, { [escape]: cancelKeys });
+    await settled();
+    otherCancel.keys(' ');
+    assert.match(otherCancel.render(80).at(-1)!, hintText);
+    otherCancel.keys(key);
+    assert.equal(otherCancel.seen.finishes, 1);
+    assert.deepEqual((await otherCancel.result).details, { answer: null, cancelled: true });
+    assert.deepEqual(otherCancel.emits(), pair);
+    assert.deepEqual(pi.calls.slice(before), [multiCheck('Q?', ['A', 'B'])]);
+  }
+
+  for (const cancelKeys of [['space', 'x'], []]) {
+    const noCancelFallback = openWithConfirm(['enter'], true, { [escape]: cancelKeys });
+    await settled();
+    noCancelFallback.keys(' ', '\x1b', '\x03');
+    assert.equal(noCancelFallback.seen.finishes, 0);
+    assert.doesNotMatch(noCancelFallback.render(80).at(-1)!, /\bEsc\b|ctrl\+c/i);
+    noCancelFallback.keys('\r');
+    assert.equal(noCancelFallback.seen.finishes, 1);
+    assert.deepEqual((await noCancelFallback.result).details, { answers: ['A'], custom: false });
+  }
+
+  const claimedCancelKeys = openWithConfirm(['esc'], true, { [escape]: ['space'], [downOption]: ['ctrl+c'] });
+  await settled();
+  claimedCancelKeys.keys(' ', '\x03');
+  assert.equal(claimedCancelKeys.seen.finishes, 0);
+  assert.ok(claimedCancelKeys.render(80).includes('› [ ] B'));
+  assert.doesNotMatch(claimedCancelKeys.render(80).at(-1)!, /ctrl\+c/i);
+  claimedCancelKeys.keys('\x1b[27u');
+  assert.equal(claimedCancelKeys.seen.finishes, 1);
+  assert.deepEqual((await claimedCancelKeys.result).details, { answers: ['A'], custom: false });
+
+  for (const confirmKeys of [['tab'], ['space', 'tab']]) {
+    const before = pi.calls.length;
+    const tabReader = openWithConfirm(confirmKeys, true);
+    await settled();
+    tabReader.keys(downOption, ' ', upOption, ' ', '\t');
+    assert.ok(tabReader.render(80).includes('Previous explanation.'));
+    tabReader.keys('\r');
+    assert.equal(tabReader.seen.finishes, 0);
+    assert.ok(tabReader.render(80).includes('Previous explanation.'));
+    tabReader.keys('\x1b');
+    assert.ok(tabReader.render(80).includes('› [x] A (рекомендую)'));
+    assert.ok(tabReader.render(80).includes('  [x] B'));
+    assert.match(tabReader.render(80).at(-1)!, /Enter отправить.*Tab/);
+    tabReader.keys(confirmKeys.length === 1 ? '\r' : '\x1b[13u');
+    assert.equal(tabReader.seen.finishes, 1);
+    assert.deepEqual((await tabReader.result).details, { answers: ['A', 'B'], custom: false });
+    assert.deepEqual(tabReader.emits(), pair);
+    assert.deepEqual(pi.calls.slice(before), [multiCheck('Q?', ['A', 'B']), journal('Q?', ['A', 'B'], '["A","B"]')]);
+  }
+
+  const tabOwn = openWithConfirm(['tab'], true);
+  await settled();
+  tabOwn.keys(' ', upOption);
+  assert.match(tabOwn.render(80).at(-1)!, /Enter свой ответ.*Tab/);
+  tabOwn.keys('\x1b[13u');
+  assert.equal(tabOwn.editors.length, 1);
+  tabOwn.keys('Текст', 'tui.input.submit');
+  assert.equal(tabOwn.seen.finishes, 1);
+  assert.deepEqual((await tabOwn.result).details, { answer: 'Текст', custom: true });
+
+  const beforeTabExplain = pi.calls.length;
+  const tabExplain = openWithConfirm(['tab'], true);
+  await settled();
+  tabExplain.keys(' ', upOption, upOption);
+  assert.match(tabExplain.render(80).at(-1)!, /Enter пояснить.*Tab/);
+  tabExplain.keys('\r');
+  assert.equal(tabExplain.seen.finishes, 1);
+  assert.deepEqual((await tabExplain.result).details, { answer: null, explain: true });
+  assert.deepEqual(pi.calls.slice(beforeTabExplain), [multiCheck('Q?', ['A', 'B'])]);
+  const tabReask = openWithConfirm(['tab'], true);
+  await settled();
+  tabReask.keys('\x1b');
+  assert.equal(tabReask.seen.finishes, 1);
+  assert.deepEqual((await tabReask.result).details, { answer: null, cancelled: true });
+  assert.deepEqual(pi.calls.slice(beforeTabExplain), [multiCheck('Q?', ['A', 'B'])]);
+
+  const tabAlternative = openWithConfirm(['space', 'tab', 'y'], true);
+  await settled();
+  tabAlternative.keys(' ', '\x1b[9u');
+  assert.ok(tabAlternative.render(80).includes('Previous explanation.'));
+  tabAlternative.keys('\x1b', '\r');
+  assert.equal(tabAlternative.seen.finishes, 0);
+  assert.match(tabAlternative.render(80).at(-1)!, /\by отправить.*Tab/);
+  assert.doesNotMatch(tabAlternative.render(80).at(-1)!, /Enter/);
+  tabAlternative.keys('y');
+  assert.equal(tabAlternative.seen.finishes, 1);
+  assert.deepEqual((await tabAlternative.result).details, { answers: ['A'], custom: false });
+
+  const tabClaimedEnter = openWithConfirm(['space', 'tab'], true, { [downOption]: ['return'] });
+  await settled();
+  tabClaimedEnter.keys(' ', '\t');
+  assert.ok(tabClaimedEnter.render(80).includes('Previous explanation.'));
+  tabClaimedEnter.keys('\x1b', '\r');
+  assert.equal(tabClaimedEnter.seen.finishes, 0);
+  assert.ok(tabClaimedEnter.render(80).includes('› [ ] B'));
+  assert.doesNotMatch(tabClaimedEnter.render(80).at(-1)!, /Enter/);
+  tabClaimedEnter.keys('\x1b');
+  assert.equal(tabClaimedEnter.seen.finishes, 1);
+  assert.deepEqual((await tabClaimedEnter.result).details, { answer: null, cancelled: true });
 
   const fromMulti = pi.calls.length;
   const multi = open(multiQuestion, 20, 40, 'tui', [], false, attachments, undefined, undefined, true);
