@@ -234,7 +234,10 @@ function askComponent(question: string, list: string[], assistantText: string | 
         tui.stop();
         if (!signal.aborted) {
           const text = await edit(draft, signal);
-          if (text !== undefined && normalizeDraft(text) !== normalizeDraft(draft)) replacement = text;
+          if (text !== undefined && normalizeDraft(text) !== normalizeDraft(draft)) {
+            if (/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/.test(text)) editorFailed = true;
+            else replacement = text;
+          }
         }
       }
     } catch {

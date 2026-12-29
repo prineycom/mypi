@@ -1241,10 +1241,11 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
   assert.ok(transfer.render().includes(pastedMarker));
   const terminalCycle = ['stop', 'start', 'full render'];
   const editorWarning = 'Сбой редактора · текст не изменён';
+  const revisedSave = '# Отчёт\r\n\r\n\tТолько лог\r\n\r\n';
   let atLaunch: unknown;
   edit = async () => {
     atLaunch = [transfer.seen.lifecycle.slice(), transferEditor.focused];
-    return revised;
+    return revisedSave;
   };
   transfer.keys(ctrlG);
   await settled();
@@ -1257,9 +1258,11 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
   assert.deepEqual(transfer.seen.lifecycle, terminalCycle);
   transfer.keys('tui.editor.cursorLeft', 'tui.editor.cursorLeft');
   const position = transferEditor.cursor;
+  const unsafe = ['\x1b[31m', '\x9b31m', '\x00', '\x7f'];
   for (const [reply, failed] of [[async () => revised, false],
-    [async () => '# Отчёт\r\n\r\n\tТолько лог\r\n\r\n', false], [async () => undefined, false],
-    [async () => { throw new Error('sensitive editor detail'); }, true]] as const) {
+    [async () => revisedSave, false], [async () => undefined, false],
+    [async () => { throw new Error('sensitive editor detail'); }, true],
+    ...unsafe.map(control => [async () => `${control}saved log detail`, true] as const)] as const) {
     const before = transfer.seen.lifecycle.length;
     edit = reply;
     transfer.keys(ctrlG);
@@ -1272,7 +1275,11 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
     assert.deepEqual(transfer.seen.lifecycle.slice(before), terminalCycle);
     const frame = transfer.render();
     assert.equal(frame.includes(editorWarning), failed);
-    assert.ok(!frame.join('\n').includes('sensitive editor detail'));
+    const rendered = frame.join('\n').replaceAll(transfer.marker, '');
+    for (const secret of ['sensitive editor detail', 'saved log detail', ...unsafe]) assert.ok(!rendered.includes(secret));
+    assert.equal(transfer.seen.finishes, 0);
+    assert.deepEqual(transfer.emits(), [pair[0]]);
+    assert.deepEqual(pi.calls.slice(beforeTransfer).map(call => (call[1] as string[]).slice(1, 3)), [['ask', 'check']]);
   }
   transfer.keys('!');
   assert.equal(transferEditor.text, '# Отчёт\n\n    Только лог!\n\n');
@@ -1280,7 +1287,7 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
   edit = async () => '';
   transfer.keys(ctrlG);
   await settled();
-  assert.equal(transfers.length, 6);
+  assert.equal(transfers.length, 6 + unsafe.length);
   assert.equal(transferEditor.text, '');
   assert.equal(transferEditor.cursor, 0);
   assert.equal(transferEditor.replacements, 2);
@@ -1332,19 +1339,29 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
   assert.equal(handoffEditor.focused, true);
   assert.equal(handoffEditor.text, edited);
   handoff.keys('tui.editor.cursorLeft');
-  for (const readerKey of ['\x1bm', '\x1b[109;3u']) {
+  assert.ok(handoff.render().includes(`Только ло${handoff.marker}г`));
+  assert.deepEqual(handoffEditor.frames.at(-1), { width: 40, focused: true });
+  for (const [readerKey, width] of [['\x1bm', 34], ['\x1b[109;3u', 30]] as const) {
     handoff.keys(readerKey);
+    assert.equal(handoff.render()[0], 'Последнее сообщение агента');
     handoff.terminal.rows = 8;
-    within(handoff.render(), 6);
+    handoff.terminal.columns = width;
+    within(handoff.render(), 6, width);
     assert.equal(handoff.render()[0], 'Последнее сообщение агента');
     handoff.keys(escape);
-    assert.ok(handoff.render().includes(`Только ло${handoff.marker}г`));
+    const frame = handoff.render();
+    within(frame.map(line => line.replaceAll(handoff.marker, '')), 6, width);
+    assert.ok(frame.includes(`Только ло${handoff.marker}г`));
+    assert.deepEqual(handoffEditor.frames.at(-1), { width, focused: true });
   }
   assert.deepEqual(handoff.editors, [handoffEditor]);
   assert.equal(handoff.seen.reads, 1);
   assert.equal(handoff.seen.customs, 1);
   assert.deepEqual(handoff.emits(), [pair[0]]);
-  handoff.keys('!', 'tui.input.submit');
+  handoff.keys('!');
+  assert.ok(handoff.render().includes(`Только ло!${handoff.marker}г`));
+  assert.equal(handoff.seen.finishes, 0);
+  handoff.keys('tui.input.submit');
   submit('duplicate');
   const handoffAnswer = { answer: '# Отчёт\n\nТолько ло!г', custom: true };
   assert.deepEqual(await handoff.result, { details: handoffAnswer, content: [{ type: 'text', text: JSON.stringify(handoffAnswer) }] });
