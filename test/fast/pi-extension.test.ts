@@ -694,7 +694,7 @@ test('pi extension mypi_ask asks one question with the recommendation first and 
   assert.deepEqual(pi.emits.slice(from), pair);
 });
 
-test('pi extension mypi_ask in the TUI draws its own screen: paragraphs, options and hint always visible, scrolling question', async () => {
+test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable question and a visible selection', async () => {
   const wrapped = wrapQuestion('Первый абзац.\n\nВторой абзац длиннее ширины экрана\n' + 'x'.repeat(25) + '\n\tтаб\x1b[31m красный\n  отступ', 10);
   assert.deepEqual(wrapped, ['Первый', 'абзац.', '', 'Второй', 'абзац', 'длиннее', 'ширины', 'экрана', 'xxxxxxxxxx', 'xxxxxxxxxx', 'xxxxx', '  таб', 'красный', '  отступ']);
   assert.deepEqual(wrapQuestion('漢字漢字漢字 ab', 4), ['漢字', '漢字', '漢字', 'ab']);
@@ -711,15 +711,16 @@ test('pi extension mypi_ask in the TUI draws its own screen: paragraphs, options
   const pi = stub();
   install(pi.api, root, serve, undefined);
   const tool = pi.tools.get('mypi_ask');
-  const open = (question: string, rows = 20, columns = 40, mode = 'tui', answers: (string | undefined)[] = [], preAborted = false) => {
+  const open = (question: string, rows = 20, columns = 40, mode = 'tui', answers: (string | undefined)[] = [], preAborted = false, options = ['A', 'B']) => {
     const inputs: unknown[][] = [], selects: unknown[][] = [];
     const seen: { opts?: unknown; renders: number; customs: number; finishes: number; component?: any } = { renders: 0, customs: 0, finishes: 0 };
     const controller = new AbortController();
+    const terminal = { rows, columns };
     const ctx = { hasUI: true, mode, ui: {
       custom(factory: any, opts: unknown) {
         seen.customs++;
         seen.opts = opts;
-        const tui = { terminal: { rows, columns }, requestRender() { seen.renders++; } };
+        const tui = { terminal, requestRender() { seen.renders++; } };
         return new Promise(resolve => {
           seen.component = factory(tui, { fg: (_color: string, text: string) => text, bold: (text: string) => text },
             { matches: (data: string, id: string) => data === id }, (value: unknown) => { seen.finishes++; resolve(value); });
@@ -730,25 +731,24 @@ test('pi extension mypi_ask in the TUI draws its own screen: paragraphs, options
     } };
     if (preAborted) controller.abort();
     const from = pi.emits.length;
-    const result = tool.execute('call-1', { question, options: ['A', 'B'] }, controller.signal, undefined, ctx);
+    const result = tool.execute('call-1', { question, options }, controller.signal, undefined, ctx);
     const keys = (...ids: string[]) => { for (const id of ids) seen.component.handleInput(id); };
     const emits = () => pi.emits.slice(from);
-    return { result, inputs, selects, seen, controller, keys, emits, render: () => seen.component.render(columns) as string[] };
+    return { result, inputs, selects, seen, controller, keys, emits, terminal, render: (width = terminal.columns) => seen.component.render(width) as string[] };
   };
-  const tail = ['› A (рекомендую)', '  B', '  Не понимаю вопрос — поясни', '  Своё слово', '↑↓ выбор · ←→ текст · Enter · Esc'];
-  const within = (lines: string[], rows: number) => {
-    assert.ok(lines.length <= rows);
-    for (const line of lines) assert.ok(cellWidth(line) <= 40, line);
-    assert.deepEqual(lines.slice(-5), tail);
+  const hint = '↑↓ выбор · ←→ текст · Enter · Esc';
+  const choices = ['A (рекомендую)', 'B', 'Не понимаю вопрос — поясни', 'Своё слово'];
+  const tail = (cursor: number, labels = choices) => labels.map((label, index) => (index === cursor ? '› ' : '  ') + label);
+  const within = (lines: string[], rows: number, width = 40) => {
+    assert.equal(lines.length, rows);
+    for (const line of lines) assert.ok(cellWidth(line) <= width, line);
   };
   const short = open('Факт один.\n\nФакт два.');
   assert.deepEqual(short.seen.opts, { blocked: { kind: 'question', message: 'mypi_ask' } });
   assert.equal(short.seen.component.capturesViewportInput, true);
   const shortLines = short.render();
-  within(shortLines, 20);
-  assert.equal(shortLines[0], '─'.repeat(40));
-  assert.equal(cellWidth(shortLines[0]!), 40);
-  assert.deepEqual(shortLines.slice(1, -5), ['Факт один.', '', 'Факт два.', '']);
+  within(shortLines, 10);
+  assert.deepEqual(shortLines, ['Вопрос', 'Факт один.', '', 'Факт два.', '', ...tail(0), hint]);
   assert.deepEqual(short.emits(), [pair[0]]);
   short.keys('tui.select.confirm');
   short.controller.abort();
@@ -756,60 +756,130 @@ test('pi extension mypi_ask in the TUI draws its own screen: paragraphs, options
   assert.equal(short.seen.finishes, 1);
   assert.deepEqual(short.emits(), pair);
   const paragraphs = Array.from({ length: 8 }, (_, index) => `Абзац ${index + 1}: факты о задаче и о том, что из них следует для выбора ответа.`);
-  const question = [...paragraphs, 'Слово' + 'о'.repeat(45), '\tс табом', '漢字の行 とても長い 漢字の行'].join('\n\n');
+  const question = [...paragraphs, 'Слово' + 'о'.repeat(45), '\tс табом', '漢字の行 とても長い 漢字の行', 'Конец'].join('\n\n');
   const lines = wrapQuestion(question, 40);
+  const readable = lines.filter(line => line.trim() !== '');
   const long = open(question);
   const first = long.render();
-  within(first, 20);
-  assert.equal(first.length, 20);
-  assert.equal(first[1], '');
-  assert.deepEqual(first.slice(2, 13), lines.slice(0, 11));
-  assert.equal(first[13], `↓ ещё ${lines.length - 11} строк`);
-  long.keys('tui.editor.cursorRight');
-  const second = long.render();
-  within(second, 20);
-  assert.equal(second[1], '↑ ещё 11 строк');
-  assert.equal(second[2], lines[11]);
-  assert.ok(long.seen.renders > 0);
-  long.keys('tui.editor.cursorRight', 'tui.editor.cursorRight', 'tui.editor.cursorRight', 'tui.editor.cursorRight', 'tui.editor.cursorRight');
-  const end = long.render();
-  within(end, 20);
-  assert.equal(end[13], '— конец вопроса —');
-  assert.deepEqual(end.slice(2, 13), lines.slice(-11));
-  long.keys('tui.editor.cursorLeft');
-  assert.deepEqual(long.render().slice(2, 13), lines.slice(lines.length - 22, lines.length - 11));
-  long.keys('tui.select.cancel');
-  const cancelled = await long.result;
-  assert.deepEqual(cancelled.details, { answer: null, cancelled: true });
-  assert.deepEqual(long.inputs, []);
-  assert.deepEqual(long.emits(), pair);
-  const paged = open(question);
-  paged.render();
-  paged.keys('tui.select.pageDown');
-  assert.equal(paged.render()[2], lines[11]);
-  paged.keys('tui.select.pageUp');
-  assert.equal(paged.render()[2], lines[0]);
-  paged.keys('tui.select.down', 'tui.select.confirm');
-  assert.deepEqual((await paged.result).details, { answer: 'B', custom: false });
-  const tiny = open(question, 8);
-  const tinyLines = tiny.render();
-  within(tinyLines, 8);
-  assert.equal(tinyLines[0], '');
-  assert.deepEqual(tinyLines.slice(1, 2), lines.slice(0, 1));
-  assert.equal(tinyLines[2], `↓ ещё ${lines.length - 1} строк`);
-  tiny.keys('tui.select.up', 'tui.select.down', 'tui.select.down', 'unknown');
-  assert.deepEqual(tiny.render().slice(-5), ['  A (рекомендую)', '› B', '  Не понимаю вопрос — поясни', '  Своё слово', tail[4]]);
-  tiny.keys('tui.select.up', 'tui.select.confirm');
-  assert.deepEqual((await tiny.result).details, { answer: 'A', custom: false });
-  for (const rows of [5, 4, 3, 1]) {
-    const cramped = open(question, rows);
-    const crampedLines = cramped.render();
-    assert.ok(crampedLines.length <= rows);
-    assert.equal(crampedLines[crampedLines.length - 1], tail[4]);
-    for (const line of crampedLines) assert.ok(cellWidth(line) <= 40, line);
-    cramped.keys('tui.select.cancel');
-    await cramped.result;
+  within(first, 13);
+  assert.deepEqual(first, ['Вопрос', ...lines.slice(0, 6), `↓ ещё ${lines.length - 6} строк`, ...tail(0), hint]);
+  assert.equal(long.render(), first);
+  long.keys('unknown');
+  assert.equal(long.seen.renders, 0);
+  assert.equal(long.render(), first);
+  long.keys('tui.select.down');
+  assert.equal(long.seen.renders, 1);
+  assert.deepEqual(long.render(), [...first.slice(0, -5), ...tail(1), hint]);
+  assert.deepEqual(first.slice(-5), [...tail(0), hint]);
+  for (const { rows, text, win, height, forward, back } of [
+    { rows: 20, text: lines, win: 6, height: 13, forward: 'tui.editor.cursorRight', back: 'tui.select.pageUp' },
+    { rows: 8, text: readable, win: 1, height: 6, forward: 'tui.select.pageDown', back: 'tui.editor.cursorLeft' },
+  ]) {
+    const panel = rows === 20 ? long : open(question, rows);
+    if (rows === 8) {
+      assert.deepEqual(panel.render(), [readable[0], ...tail(0), hint + ' · ↓']);
+      panel.keys('tui.select.up');
+      assert.deepEqual(panel.render(), [readable[0], ...tail(3), hint + ' · ↓']);
+      panel.keys('tui.select.down', 'tui.select.down');
+    }
+    const last = text.length - win;
+    const page = (start: number) => {
+      const frame = panel.render();
+      within(frame, height);
+      const rest = last - start;
+      const bottom = win === 1 ? hint + ' · ' + (start === 0 ? '↓' : rest === 0 ? '↑' : '↑↓') : hint;
+      assert.deepEqual(frame.slice(-5), [...tail(1), bottom]);
+      assert.deepEqual(frame.slice(0, -5), win === 1 ? [text[start]] : [
+        start === 0 ? 'Вопрос' : `Вопрос · ↑ ещё ${start} строк`, ...text.slice(start, start + win),
+        rest === 0 ? '— конец вопроса —' : `↓ ещё ${rest} строк`,
+      ]);
+    };
+    let start = 0;
+    page(start);
+    for (let i = 0; i < Math.ceil(last / win); i++) {
+      panel.keys(forward);
+      start = Math.min(last, start + win);
+      page(start);
+    }
+    assert.equal(start, last);
+    panel.keys(forward, forward);
+    page(last);
+    for (let i = 0; i < Math.ceil(last / win); i++) {
+      panel.keys(back);
+      start = Math.max(0, start - win);
+      page(start);
+    }
+    assert.equal(start, 0);
+    panel.keys(back);
+    page(0);
+    panel.keys('tui.select.confirm');
+    assert.deepEqual((await panel.result).details, { answer: 'B', custom: false });
+    assert.deepEqual(panel.emits(), pair);
   }
+  const resized = open(question);
+  resized.render();
+  resized.keys('tui.select.down', 'tui.editor.cursorRight');
+  const beforeResize = resized.render();
+  resized.terminal.rows = 8;
+  const lower = resized.render();
+  within(lower, 6);
+  assert.deepEqual(lower.slice(-5), [...tail(1), hint + ' · ↑↓']);
+  assert.notEqual(lower, beforeResize);
+  resized.terminal.rows = 200;
+  resized.terminal.columns = 20;
+  const expanded = resized.render();
+  const rewrapped = wrapQuestion(question, 20);
+  within(expanded, rewrapped.length + 7, 20);
+  assert.deepEqual(expanded.slice(0, -6), ['Вопрос', ...rewrapped]);
+  assert.equal(expanded.find(line => line.startsWith('› ')), '› B');
+  resized.terminal.rows = 20;
+  resized.terminal.columns = 40;
+  assert.deepEqual(resized.render(), [...first.slice(0, -5), ...tail(1), hint]);
+  const cached = resized.render();
+  resized.seen.component.invalidate();
+  assert.notEqual(resized.render(), cached);
+  assert.deepEqual(resized.render(), cached);
+  resized.keys('tui.select.cancel');
+  const cancelled = await resized.result;
+  assert.deepEqual(cancelled.details, { answer: null, cancelled: true });
+  assert.deepEqual(resized.inputs, []);
+  assert.deepEqual(resized.emits(), pair);
+  for (const [rows, height] of [[5, 3], [4, 2], [3, 1], [1, 1]] as const) {
+    const cramped = open(question, rows);
+    for (let cursor = 0; cursor < choices.length; cursor++) {
+      const frame = cramped.render();
+      within(frame, height);
+      assert.deepEqual(frame, [...(height === 3 ? [readable[0]] : []), tail(cursor)[cursor],
+        ...(height === 3 ? [hint + ' · ↓'] : height === 2 ? [hint] : [])]);
+      cramped.keys('tui.select.down');
+    }
+    assert.ok(cramped.render().includes(tail(0)[0]!));
+    cramped.keys('tui.select.cancel');
+    assert.deepEqual((await cramped.result).details, { answer: null, cancelled: true });
+  }
+  const fourChoices = ['A (рекомендую)', 'B', 'C', 'D', ...choices.slice(2)];
+  const four = open('Что приложить?', 20, 40, 'tui', [], false, ['A', 'B', 'C', 'D']);
+  assert.deepEqual(four.render(), ['Вопрос', 'Что приложить?', '', ...tail(0, fourChoices), hint]);
+  four.terminal.rows = 7;
+  for (const [cursor, start] of [0, 0, 1, 2, 3, 3].entries()) {
+    const frame = four.render();
+    within(frame, 5);
+    assert.deepEqual(frame, ['Что приложить?', ...tail(cursor, fourChoices).slice(start, start + 3), hint]);
+    four.keys('tui.select.down');
+  }
+  four.keys('tui.select.up', 'tui.select.up', 'tui.select.up', 'tui.select.confirm');
+  assert.deepEqual((await four.result).details, { answer: 'D', custom: false });
+  const wideLabel = '漢字🟢'.repeat(6);
+  const narrow = open('漢字漢字漢字 ab', 20, 40, 'tui', [], false, ['A', wideLabel]);
+  narrow.keys('tui.select.down');
+  const narrowView = narrow.render(10);
+  within(narrowView, 9, 10);
+  assert.deepEqual(narrowView.slice(1, -6), wrapQuestion('漢字漢字漢字 ab', 10));
+  assert.equal(narrowView.find(line => line.startsWith('› ')), '› 漢字🟢…');
+  narrow.terminal.rows = 1;
+  assert.deepEqual(narrow.render(1), ['›']);
+  narrow.keys('tui.select.confirm');
+  assert.deepEqual((await narrow.result).details, { answer: wideLabel, custom: false });
   const own = open('Q?', 20, 40, 'tui', [' текст ']);
   own.keys('tui.select.down', 'tui.select.down', 'tui.select.down', 'tui.select.confirm');
   const ownResult = await own.result;
