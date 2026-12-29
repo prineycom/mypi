@@ -882,11 +882,22 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
   assert.deepEqual(oversized.render(), ['https://example.test/xxxxxxxxxxxxxxxxxxx', ...tail(0), hint + ' · ↓']);
   oversized.keys('tui.select.cancel');
   assert.deepEqual((await oversized.result).details, { answer: null, cancelled: true });
-  const unsafeLabels = open('[x](https://a.test/ https://nested.test/)\n[x]\x1b[0m(https://a.test/)\n[](https://a.test/)\nftp://a.test/[x](https://nested.test/)', 20, 72);
-  assert.deepEqual(unsafeLabels.render(), ['Вопрос', '[x](https://a.test/ https://nested.test/)', '[x](https://a.test/)', '[](https://a.test/)',
-    'ftp://a.test/[x](https://nested.test/)', '', ...tail(0), hint]);
-  unsafeLabels.keys('tui.select.cancel');
-  assert.deepEqual((await unsafeLabels.result).details, { answer: null, cancelled: true });
+  const unsafeLabels = open([
+    '[x](https://a.test/ https://nested.test/)', '[x]\x1b[0m(https://a.test/)', '[](https://a.test/)', 'ftp://a.test/[x](https://nested.test/)',
+    '[Сводка]( https://example.test/?v=1#top затем https://valid.test/', '[другая]( \t ', 'https://valid.test/after',
+  ].join('\n'), 20, 72);
+  const indentedLabel = open('[  A](https://example.test/)', 20, 1);
+  const labelFrames = [unsafeLabels.render(), indentedLabel.render()];
+  for (const panel of [unsafeLabels, indentedLabel]) {
+    panel.keys('tui.select.cancel');
+    assert.deepEqual((await panel.result).details, { answer: null, cancelled: true });
+  }
+  assert.deepEqual(labelFrames, [
+    ['Вопрос', '[x](https://a.test/ https://nested.test/)', '[x](https://a.test/)', '[](https://a.test/)', 'ftp://a.test/[x](https://nested.test/)',
+      '[Сводка]( https://example.test/?v=1#top затем \x1b]8;;https://valid.test/\x07https://valid.test/\x1b]8;;\x07', '[другая](',
+      '\x1b]8;;https://valid.test/after\x07https://valid.test/after\x1b]8;;\x07', ...tail(0), hint],
+    ['…', ' ', ' ', '\x1b]8;;https://example.test/\x07A\x1b]8;;\x07', '', '›', '…', '…', '…', '…'],
+  ]);
   const graphemeLink = open(`[${threeCellGrapheme}](https://example.test/)`, 8, 3);
   assert.equal(graphemeLink.render()[0], `\x1b]8;;https://example.test/\x07${threeCellGrapheme}\x1b]8;;\x07`);
   assert.equal(graphemeLink.render(1)[0], '…');
@@ -1523,6 +1534,11 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
   assert.deepEqual(linkedDraft.render(), [messageTitle, 'https://reader.test/', messageHint]);
   linkedDraft.keys(escape);
   assert.deepEqual(linkedDraft.render().slice(-5), [...linkTail(1), contextHint]);
+  linkedDraft.terminal.rows = 8;
+  const list40x8 = linkedDraft.render();
+  linkedWithin(list40x8, 6, 40, 0, question40.slice(0, 1), plain40.slice(0, 1));
+  assert.deepEqual(list40x8, [`${summaries} рядом`, ...linkTail(1), contextHint + ' ↓']);
+  linkedDraft.terminal.rows = 20;
   linkedDraft.terminal.columns = 24;
   linkedWithin(linkedDraft.render(), 13, 24, 1, question24.slice(0, 6), plain24.slice(0, 6));
   linkedDraft.terminal.rows = 8;

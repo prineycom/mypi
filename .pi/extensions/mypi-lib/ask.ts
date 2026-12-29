@@ -218,7 +218,11 @@ function questionParts(question: string): QuestionPart[] {
         if (markdownOpen.test(source)) {
           const targetStart = markdownOpen.lastIndex;
           const targetEnd = ends.get(targetStart - 1);
-          next = targetEnd === undefined ? endOfWord(targetStart) : targetEnd + 1;
+          if (targetEnd === undefined) {
+            let first = targetStart;
+            while (/[^\S\n\u2028\u2029]|[\x00-\x09\x0b-\x1f\x7f-\x9f]/u.test(source[first] ?? '')) first++;
+            next = endOfWord(first);
+          } else next = targetEnd + 1;
           const label = source.slice(start + 1, labelEnd);
           const text = clean(label);
           const target = targetEnd !== undefined && targetStart === labelEnd + 2 && text.trim() && !/[\[\]]/.test(label)
@@ -340,15 +344,15 @@ function questionCells(parts: QuestionPart[], visibleWidth: AskEditorHost['visib
 function renderQuestionLine(line: QuestionCell[], width: number, hyperlinks: boolean): string {
   if (width < 1) return '';
   if (line.some(cell => cell.width > width)) return '…';
-  let out = '', text = '', used = 0, active: QuestionPart | undefined;
+  let out = '', text = '', visible = false, active: QuestionPart | undefined;
   const flush = () => {
-    out += active?.target && used > 0 ? `\x1b]8;;${active.target}\x07${text}\x1b]8;;\x07` : text;
+    out += active?.target && visible ? `\x1b]8;;${active.target}\x07${text}\x1b]8;;\x07` : text;
   };
   for (const cell of line) {
     const link = hyperlinks ? cell.link : undefined;
-    if (active !== link) { flush(); text = ''; used = 0; active = link; }
+    if (active !== link) { flush(); text = ''; visible = false; active = link; }
     text += cell.text;
-    used += cell.width;
+    visible ||= cell.width > 0 && cell.text.trim() !== '';
   }
   flush();
   return out;
