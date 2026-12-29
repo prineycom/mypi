@@ -10,9 +10,36 @@ export interface AskKeybindings { matches(data: string, id: string): boolean }
 
 export interface AskComponent { render(width: number): string[]; handleInput?(data: string): void; invalidate(): void; capturesViewportInput?: boolean }
 
+interface AskEditor {
+  focused: boolean;
+  render(width: number): string[];
+  invalidate(): void;
+  handleInput(data: string): void;
+  onSubmit?: (value: string) => void;
+}
+
+interface AskEditorHost {
+  Editor: new (tui: AskTui, theme: {
+    borderColor(text: string): string;
+    selectList: Record<'selectedPrefix' | 'selectedText' | 'description' | 'scrollInfo' | 'noMatch', (text: string) => string>;
+  }) => AskEditor;
+  matchesKey(data: string, key: 'escape' | 'alt+m'): boolean;
+  CURSOR_MARKER: string;
+}
+
+async function loadEditorHost(): Promise<AskEditorHost> {
+  const specifier: string = '@earendil-works/pi-tui';
+  const { Editor, matchesKey, CURSOR_MARKER } = await import(specifier) as Partial<AskEditorHost>;
+  if (typeof Editor !== 'function' || typeof matchesKey !== 'function' || typeof CURSOR_MARKER !== 'string' || !CURSOR_MARKER) {
+    throw new Error('Pi does not provide the mypi_ask editor');
+  }
+  return { Editor, matchesKey, CURSOR_MARKER };
+}
+
 export interface AskContext {
   hasUI: boolean;
   mode?: string;
+  askEditorHost?: AskEditorHost;
   sessionManager?: { getSessionFile(): string | undefined; getBranch?(): readonly unknown[] };
   ui: {
     select(title: string, options: string[], opts?: { signal?: AbortSignal }): Promise<string | undefined>;
@@ -137,15 +164,18 @@ function fit(text: string, width: number): string {
   return width < 1 ? '' : out + '…';
 }
 
+type AskChoice = number | { typed: string } | undefined;
+
 function askComponent(question: string, list: string[], assistantText: string | undefined, tui: AskTui, theme: AskTheme, kb: AskKeybindings,
-  done: (value: string | undefined) => void): AskComponent {
+  host: AskEditorHost, done: (value: AskChoice) => void): AskComponent {
   let cursor = 0, offset = 0;
   let questionWin: number | undefined, questionLastOffset = 0;
   let reading = false, messageOffset = 0;
+  let editing = false, editor: AskEditor | undefined;
   const questionMoves: (-1 | 1)[] = [];
   const messageMoves: (-1 | 1 | 'pageUp' | 'pageDown')[] = [];
   let cachedWidth: number | undefined, cachedRows: number | undefined, cachedLines: string[] | undefined;
-  const invalidate = () => { cachedWidth = undefined; cachedRows = undefined; cachedLines = undefined; };
+  const invalidate = () => { cachedWidth = undefined; cachedRows = undefined; cachedLines = undefined; editor?.invalidate(); };
   const dim = (text: string) => theme.fg('dim', text);
   const applyQuestionMoves = () => {
     if (questionWin === undefined) return;
@@ -178,6 +208,18 @@ function askComponent(question: string, list: string[], assistantText: string | 
           if (title) out.push(theme.fg('accent', theme.bold(fit('Последнее сообщение агента', width))));
           out.push(...lines.slice(messageOffset, messageOffset + messageWin).map(line => fit(line, width)));
           if (hint) out.push(dim(fit('↑↓ PgUp/PgDn · Esc к списку', width)));
+        }
+        cachedWidth = width;
+        cachedRows = rows;
+        cachedLines = out;
+        return cachedLines;
+      }
+      if (editing && editor) {
+        if (limit > 0 && width > 0) {
+          const title = limit >= 3;
+          if (title) out.push(theme.fg('accent', theme.bold(fit(OWN_WORD, width))));
+          out.push(...editor.render(width).slice(0, limit - Number(title) - Number(hint)));
+          if (hint) out.push(dim(fit('Enter · Esc к списку', width)));
         }
         cachedWidth = width;
         cachedRows = rows;
@@ -241,11 +283,33 @@ function askComponent(question: string, list: string[], assistantText: string | 
         else if (kb.matches(data, 'tui.select.pageUp')) messageMoves.push('pageUp');
         else if (kb.matches(data, 'tui.select.pageDown')) messageMoves.push('pageDown');
         else return;
+      } else if (editing && editor) {
+        if (host.matchesKey(data, 'escape')) editing = false;
+        else editor.handleInput(data);
       } else if (kb.matches(data, 'tui.select.up')) cursor = (cursor - 1 + list.length) % list.length;
       else if (kb.matches(data, 'tui.select.down')) cursor = (cursor + 1) % list.length;
       else if (kb.matches(data, 'tui.editor.cursorLeft') || kb.matches(data, 'tui.select.pageUp')) questionMoves.push(-1);
       else if (kb.matches(data, 'tui.editor.cursorRight') || kb.matches(data, 'tui.select.pageDown')) questionMoves.push(1);
-      else if (kb.matches(data, 'tui.select.confirm')) { done(list[cursor]); return; }
+      else if (kb.matches(data, 'tui.select.confirm')) {
+        if (cursor !== list.length - 1) { done(cursor); return; }
+        if (!editor) {
+          editor = new host.Editor(tui, {
+            borderColor: s => theme.fg('accent', s),
+            selectList: {
+              selectedPrefix: t => theme.fg('accent', t),
+              selectedText: t => theme.fg('accent', t),
+              description: t => theme.fg('muted', t),
+              scrollInfo: t => theme.fg('dim', t),
+              noMatch: t => theme.fg('warning', t),
+            },
+          });
+          editor.onSubmit = value => {
+            const typed = value.trim();
+            if (editing && typed) done({ typed });
+          };
+        }
+        editing = true;
+      }
       else if (kb.matches(data, 'tui.select.cancel')) { done(undefined); return; }
       else if (assistantText !== undefined && kb.matches(data, 'tui.input.tab')) {
         applyQuestionMoves();
@@ -296,15 +360,20 @@ export function registerAsk(pi: { registerTool(tool: AskTool): void; events?: As
       try {
         const list = [params.options[0] + ' (рекомендую)', ...params.options.slice(1), EXPLAIN, OWN_WORD];
         const cancelled = done({ answer: null, cancelled: true });
-        const choose = async (): Promise<string | undefined> => {
-          if (ctx.mode !== 'tui' || typeof ctx.ui.custom !== 'function') return ctx.ui.select(params.question, list, { signal });
+        const choose = async (): Promise<AskChoice> => {
+          if (ctx.mode !== 'tui' || typeof ctx.ui.custom !== 'function') {
+            const choice = await ctx.ui.select(params.question, list, { signal });
+            return choice === undefined ? undefined : list.indexOf(choice);
+          }
           if (signal.aborted) return undefined;
           let branch: readonly unknown[];
           try { branch = ctx.sessionManager?.getBranch?.() ?? []; } catch { branch = []; }
           const assistantText = lastAssistantText(branch, toolCallId);
-          return ctx.ui.custom<string | undefined>((tui, theme, kb, finish) => {
+          const host = ctx.askEditorHost ?? await loadEditorHost();
+          if (signal.aborted) return undefined;
+          return ctx.ui.custom<AskChoice>((tui, theme, kb, finish) => {
             let finished = false;
-            const close = (value: string | undefined) => {
+            const close = (value: AskChoice) => {
               if (finished) return;
               finished = true;
               signal.removeEventListener('abort', abort);
@@ -312,18 +381,18 @@ export function registerAsk(pi: { registerTool(tool: AskTool): void; events?: As
             };
             const abort = () => close(undefined);
             signal.addEventListener('abort', abort, { once: true });
-            return askComponent(params.question, list, assistantText, tui, theme, kb, close);
+            return askComponent(params.question, list, assistantText, tui, theme, kb, host, close);
           }, { blocked: { kind: 'question', message: 'mypi_ask' } });
         };
         const choice = await choose();
         if (choice === undefined) return cancelled;
-        const index = list.indexOf(choice);
+        const index = typeof choice === 'number' ? choice : list.length - 1;
         if (index === list.length - 2) {
           explained = true;
           return done({ answer: null, explain: true });
         }
         if (index === list.length - 1) {
-          const typed = (await ctx.ui.input(OWN_WORD + ':', undefined, { signal }))?.trim();
+          const typed = typeof choice === 'object' ? choice.typed : (await ctx.ui.input(OWN_WORD + ':', undefined, { signal }))?.trim();
           if (!typed) return cancelled;
           await onAnswer?.({ question: params.question, options: params.options, answer: typed }).catch(() => undefined);
           return done({ answer: typed, custom: true });

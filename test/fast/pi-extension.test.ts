@@ -722,7 +722,32 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
       { renders: 0, customs: 0, finishes: 0, reads: 0 };
     const controller = new AbortController();
     const terminal = { rows, columns };
-    const ctx = { hasUI: true, mode, sessionManager: sessionManager && {
+    const editors: Editor[] = [];
+    const marker = '\x1b_pi:test-cursor\x07';
+    class Editor {
+      focused = false;
+      text = '';
+      cursor = 0;
+      events: string[] = [];
+      frames: { width: number; focused: boolean }[] = [];
+      onSubmit?: (value: string) => void;
+      constructor() { editors.push(this); }
+      invalidate() {}
+      render(width: number) {
+        this.frames.push({ width, focused: this.focused });
+        const text = this.focused ? this.text.slice(0, this.cursor) + marker + this.text.slice(this.cursor) : this.text;
+        return text.split('\n');
+      }
+      handleInput(data: string) {
+        this.events.push(data);
+        if (data === 'tui.input.submit') { this.onSubmit?.(this.text); return; }
+        const text = data.startsWith('\x1b[200~') && data.endsWith('\x1b[201~') ? data.slice(6, -6) : data;
+        this.text = this.text.slice(0, this.cursor) + text + this.text.slice(this.cursor);
+        this.cursor += text.length;
+      }
+    }
+    const askEditorHost = { Editor, CURSOR_MARKER: marker, matchesKey: (data: string, key: string) => key === 'escape' && data === '\x1b' };
+    const ctx = { hasUI: true, mode, askEditorHost, sessionManager: sessionManager && {
       getSessionFile: () => sessionManager.getSessionFile(),
       getBranch: sessionManager.getBranch && (() => { seen.reads++; return sessionManager.getBranch!(); }),
     }, ui: {
@@ -743,7 +768,7 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
     const result = tool.execute('call-1', { question, options }, controller.signal, undefined, ctx);
     const keys = (...ids: string[]) => { for (const id of ids) seen.component.handleInput(id); };
     const emits = () => pi.emits.slice(from);
-    return { result, inputs, selects, seen, controller, keys, emits, terminal, render: (width = terminal.columns) => seen.component.render(width) as string[] };
+    return { result, inputs, selects, seen, controller, keys, emits, terminal, editors, render: (width = terminal.columns) => seen.component.render(width) as string[] };
   };
   const hint = '↑↓ выбор · ←→ текст · Enter · Esc';
   const contextHint = '↑↓ выбор ←→ текст Enter Esc Tab агент';
@@ -1003,12 +1028,31 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
   assert.deepEqual(narrow.render(1), ['›']);
   narrow.keys('tui.select.confirm');
   assert.deepEqual((await narrow.result).details, { answer: wideLabel, custom: false });
-  const own = open('Q?', 20, 40, 'tui', [' текст ']);
-  own.keys('tui.select.down', 'tui.select.down', 'tui.select.down', 'tui.select.confirm');
-  const ownResult = await own.result;
-  assert.deepEqual(ownResult.details, { answer: 'текст', custom: true });
-  assert.deepEqual(own.inputs, [['Своё слово:', undefined, { signal: own.controller.signal }]]);
+  const startDraft = (panel: ReturnType<typeof open>) => panel.keys('tui.select.up', enter);
+  const own = open('Q?');
+  startDraft(own);
+  assert.ok(own.render().includes('Своё слово'));
+  assert.equal(own.editors.length, 1);
+  assert.deepEqual(own.inputs, []);
+  own.keys('  ', 'tui.input.submit');
+  assert.ok(own.render().includes('Своё слово'));
+  assert.equal(own.seen.finishes, 0);
+  own.keys('\x1b[200~Первый абзац.\n\nВторой абзац.  \x1b[201~');
+  assert.ok(own.render().includes('  Первый абзац.'));
+  assert.equal(own.seen.finishes, 0);
+  own.keys('tui.input.submit');
+  assert.deepEqual((await own.result).details, { answer: 'Первый абзац.\n\nВторой абзац.', custom: true });
+  assert.equal(own.seen.finishes, 1);
   assert.deepEqual(own.emits(), pair);
+  const abandon = open('Q?');
+  startDraft(abandon);
+  abandon.keys('Черновик', '\x1b');
+  assert.deepEqual(abandon.render().slice(-5), [...tail(3), hint]);
+  assert.equal(abandon.seen.finishes, 0);
+  abandon.keys(escape);
+  assert.deepEqual((await abandon.result).details, { answer: null, cancelled: true });
+  assert.deepEqual(abandon.inputs, []);
+  assert.deepEqual(abandon.emits(), pair);
   const explain = open('Q?');
   explain.keys('tui.select.down', 'tui.select.down', 'tui.select.confirm');
   assert.deepEqual((await explain.result).details, { answer: null, explain: true });
