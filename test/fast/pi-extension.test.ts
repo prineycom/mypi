@@ -721,7 +721,7 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
   install(pi.api, root, serve, undefined);
   const tool = pi.tools.get('mypi_ask');
   const open = (question: string, rows = 20, columns = 40, mode = 'tui', answers: (string | number | undefined)[] = [], preAborted = false, options = ['A', 'B'],
-    sessionManager?: { getSessionFile(): string | undefined; getBranch?(): readonly unknown[] }, altBinding?: string) => {
+    sessionManager?: { getSessionFile(): string | undefined; getBranch?(): readonly unknown[] }, altBinding?: { id: string; key: string }) => {
     const inputs: unknown[][] = [], selects: unknown[][] = [];
     const seen: { opts?: unknown; renders: number; customs: number; finishes: number; reads: number; component?: any } =
       { renders: 0, customs: 0, finishes: 0, reads: 0 };
@@ -746,7 +746,7 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
       handleInput(data: string) {
         this.events.push(data);
         if (data === 'tui.input.submit') { this.onSubmit?.(this.text); return; }
-        if (data === 'tui.editor.cursorLeft' || (data === '\x1bm' && altBinding === 'tui.editor.cursorLeft')) {
+        if (data === 'tui.editor.cursorLeft' || (data === altBinding?.key && altBinding.id === 'tui.editor.cursorLeft')) {
           this.cursor = Math.max(0, this.cursor - 1);
           return;
         }
@@ -771,7 +771,7 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
         return new Promise(resolve => {
           seen.component = factory(tui, { fg: (_color: string, text: string) => text, bold: (text: string) => text },
             { matches: (data: string, id: string) => data === id ||
-              ((data === '\x1bm' || data === '\x1b[109;3u') && id === altBinding) ||
+              (data === altBinding?.key && id === altBinding.id) ||
               (data === '\x03' && id === 'tui.select.cancel') }, (value: unknown) => { seen.finishes++; resolve(value); });
         });
       },
@@ -1064,6 +1064,31 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
   assert.deepEqual((await own.result).details, { answer: 'Первый абзац.\n\nВторой абзац.', custom: true });
   assert.equal(own.seen.finishes, 1);
   assert.deepEqual(own.emits(), pair);
+
+  const thinDraft = open('Q?', 20, 20);
+  thinDraft.seen.component.focused = true;
+  startDraft(thinDraft);
+  thinDraft.keys('漢字', 'tui.editor.cursorLeft');
+  const wideFrame = thinDraft.render();
+  assert.ok(wideFrame.includes(`漢${thinDraft.marker}字`));
+  const wideEditor = thinDraft.editors[0]!;
+  const editorFrames = wideEditor.frames.length;
+  for (const width of [2, 1, 0]) {
+    thinDraft.terminal.columns = width;
+    const frame = thinDraft.render();
+    assert.equal(wideEditor.frames.length, editorFrames, `editor rendered at width ${width}`);
+    assert.ok(frame.length <= Number(width > 0));
+    assert.ok(frame.every(line => cellWidth(line) <= width));
+    assert.equal(thinDraft.seen.finishes, 0);
+  }
+  thinDraft.terminal.columns = 20;
+  assert.deepEqual(thinDraft.render(), wideFrame);
+  assert.deepEqual(thinDraft.editors, [wideEditor]);
+  thinDraft.keys('注', 'tui.input.submit');
+  assert.deepEqual((await thinDraft.result).details, { answer: '漢注字', custom: true });
+  assert.equal(thinDraft.seen.finishes, 1);
+  assert.deepEqual(thinDraft.emits(), pair);
+
   const abandon = open('Q?');
   startDraft(abandon);
   abandon.keys('Черновик', '\x1b');
@@ -1364,18 +1389,19 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
   assert.equal(draft.seen.finishes, 1);
   assert.deepEqual(draft.emits(), pair);
 
-  for (const [manager, binding] of [[undefined, undefined], [messageBranch, 'tui.editor.cursorLeft'],
-    [messageBranch, 'tui.altScreen.halfPageUp'], [messageBranch, 'app.editor.external']] as const) {
+  for (const [manager, binding, key] of [[undefined, undefined, altM], [messageBranch, 'tui.editor.cursorLeft', altM],
+    [messageBranch, 'tui.editor.cursorLeft', csiAltM], [messageBranch, 'tui.altScreen.halfPageUp', altM],
+    [messageBranch, 'app.editor.external', altM]] as const) {
     const before = pi.calls.length;
-    const panel = open('Q?', 20, 40, 'tui', [], false, undefined, manager, binding);
+    const panel = open('Q?', 20, 40, 'tui', [], false, undefined, manager, binding ? { id: binding, key } : undefined);
     await settled();
     panel.seen.component.focused = true;
     startDraft(panel);
-    panel.keys('AB', altM);
+    panel.keys('AB', key);
     const frame = panel.render();
     assert.ok(frame.includes(binding === 'tui.editor.cursorLeft' ? `A${panel.marker}B` : `AB${panel.marker}`));
-    assert.ok(!frame.some(line => line.includes('Alt+M')));
-    assert.deepEqual(panel.editors[0]!.events, ['AB', altM]);
+    assert.deepEqual(panel.editors[0]!.events, ['AB', key]);
+    assert.ok(!frame.some(line => line.includes('Alt+M')), `unexpected Alt+M hint for ${JSON.stringify(key)}`);
     panel.keys(fieldEscape);
     assert.deepEqual(panel.render().slice(-5), [...tail(3), manager ? contextHint : hint]);
     panel.keys(enter, fieldEscape, escape);

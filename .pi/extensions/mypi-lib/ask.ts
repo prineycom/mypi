@@ -258,7 +258,7 @@ function askComponent(question: string, list: string[], assistantText: string | 
         return cachedLines;
       }
       if (editing && editor) {
-        if (limit > 0 && width > 0) {
+        if (limit > 0 && width >= 3) {
           const title = limit >= 3;
           const editorLines = editor.render(width);
           const space = limit - Number(title) - Number(hint);
@@ -270,10 +270,11 @@ function askComponent(question: string, list: string[], assistantText: string | 
           out.push(...editorLines.slice(start, start + space));
           if (hint) {
             const full = 'Esc к списку · Alt+M агент';
-            const editorHint = canRead('\x1bm') ? (cellWidth(full) <= width ? full : 'Esc · Alt+M агент') : 'Esc к списку';
+            const editorHint = canRead('\x1bm') && canRead('\x1b[109;3u')
+              ? (cellWidth(full) <= width ? full : 'Esc · Alt+M агент') : 'Esc к списку';
             out.push(dim(fit(editorHint, width)));
           }
-        }
+        } else if (limit > 0 && width > 0) out.push(dim('…'));
         cachedWidth = width;
         cachedRows = rows;
         cachedLines = out;
