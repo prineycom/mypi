@@ -45,13 +45,21 @@ Read when: starting, configuring or diagnosing Claude Code or Pi in this checkou
   and keyboard hint stay visible while the question scrolls if there is room. In very short
   terminals the panel drops spacing and the heading first; if not all options fit, ↑/↓
   move through the list and keep the selected option in view, even when nothing else fits.
+  The conversation stays above the panel; the list does not repeat the assistant's message.
+  Tab from the list opens the visible text before the tool call in the current assistant
+  message. If there is none, it opens the latest earlier assistant message with visible
+  text on the current branch. Tool output does not count, and if there is no such
+  text, there is no Tab hint or reading view. The view replaces the list in the same panel
+  and starts at the first line. Use ↑/↓ to scroll by one line or PgUp/PgDn by one page.
+  Enter does not answer in this view, and Escape returns to the selected option and the
+  question's scroll position.
   The first option is marked «(рекомендую)», followed by the other choices, «Не понимаю
   вопрос — поясни», and «Своё слово» last, which opens a text input. Outside the TUI it uses
   a select with the same options. It returns `{"answer","custom"}`, `{"answer":null,"explain":true}`
   for «Не понимаю вопрос — поясни» (the agent asks the same decision again in plain words with
-  the same options), `{"answer":null,"cancelled":true}` when Escape closes the panel, select
-  or text input (or the input is empty), and an error result without asking when the session
-  has no interactive UI. While a question is open (the select or panel and the «Своё слово»
+  the same options), `{"answer":null,"cancelled":true}` when Escape closes the question from
+  the list, select or text input (or the input is empty), and an error result without asking
+  when the session has no interactive UI. While a question is open (the select or panel and the «Своё слово»
   input) the tool emits `herdr:blocked` `{active:true,label:"mypi_ask"}` on the Pi
   extension event bus (`pi.events`) and `{active:false}` when the question ends, however
   it ends; Herdr's Pi extension shows the tab as blocked meanwhile. Without a UI nothing
