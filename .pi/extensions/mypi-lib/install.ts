@@ -1,7 +1,7 @@
 import { chmodSync, existsSync, mkdirSync, rmSync, statSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { registerAsk } from './ask.js';
-import type { AskEvents, AskTool } from './ask.js';
+import type { AskEvents, AskTool, EditDraft } from './ask.js';
 import { completionSource, openCompletions, scopeCodes } from './open-completions.js';
 import type { CompletionItem, OpenCatalog } from './open-completions.js';
 
@@ -67,7 +67,7 @@ function scopeReference(key: string): string {
 }
 
 export function install(pi: ExtensionAPI, root: string, serve: ServeEvents, runtime: string | undefined, pid = process.pid,
-  runCli: RunCli = unavailable, now: () => number = Date.now): void {
+  runCli: RunCli = unavailable, now: () => number = Date.now, editDraft?: EditDraft): void {
   const server = join(root, 'dist/src/mcp/main.js');
   const cli = join(root, 'dist/src/cli/main.js');
   if (!existsSync(server) || !existsSync(cli)) throw new Error('mypi is not built. Run mise exec -- pnpm build in the engine checkout.');
@@ -352,5 +352,5 @@ export function install(pi: ExtensionAPI, root: string, serve: ServeEvents, runt
       return verdict.ask === false && typeof verdict.chosen === 'string' && typeof verdict.reason === 'string'
         ? { chosen: verdict.chosen, reason: verdict.reason } : undefined;
     })();
-  });
+  }, editDraft);
 }

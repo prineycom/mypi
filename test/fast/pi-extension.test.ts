@@ -718,14 +718,21 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
   assert.equal(cellWidth('𝌀'), 2);
   for (const line of wrapQuestion('🟢'.repeat(30), 40)) assert.ok(cellWidth(line) <= 40, line);
   const pi = stub();
-  install(pi.api, root, serve, undefined);
+  const ctrlG = '\x07', external = 'app.editor.external';
+  const pastedMarker = '[paste #1 +3 lines]', pastedText = 'Начало\n\nКонец';
+  const transfers: [string, AbortSignal][] = [];
+  let edit = async (): Promise<string | undefined> => undefined;
+  install(pi.api, root, serve, undefined, undefined, undefined, undefined, async (draft, signal) => {
+    transfers.push([draft, signal]);
+    return edit();
+  });
   const tool = pi.tools.get('mypi_ask');
   const threeCellGrapheme = 'किः';
   const open = (question: string, rows = 20, columns = 40, mode = 'tui', answers: (string | number | undefined)[] = [], preAborted = false, options = ['A', 'B'],
     sessionManager?: { getSessionFile(): string | undefined; getBranch?(): readonly unknown[] }, altBinding?: { id: string; key: string }) => {
     const inputs: unknown[][] = [], selects: unknown[][] = [];
-    const seen: { opts?: unknown; renders: number; customs: number; finishes: number; reads: number; component?: any } =
-      { renders: 0, customs: 0, finishes: 0, reads: 0 };
+    const seen: { opts?: unknown; renders: number; customs: number; finishes: number; reads: number; lifecycle: string[]; component?: any } =
+      { renders: 0, customs: 0, finishes: 0, reads: 0, lifecycle: [] };
     const controller = new AbortController();
     const terminal = { rows, columns };
     const editors: Editor[] = [];
@@ -741,6 +748,13 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
       constructor() { editors.push(this); }
       invalidate() {}
       getLines() { return this.text.split('\n'); }
+      getExpandedText() { return this.text.replaceAll(pastedMarker, pastedText); }
+      replacements = 0;
+      setText(text: string) {
+        this.replacements++;
+        this.text = text.replace(/\r\n?/g, '\n').replaceAll('\t', '    ');
+        this.cursor = this.text.length;
+      }
       render(width: number) {
         assert.ok(!this.text.includes(threeCellGrapheme) || width >= 4, `editor rendered a three-cell grapheme at width ${width}`);
         this.frames.push({ width, focused: this.focused });
@@ -783,11 +797,12 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
       custom(factory: any, opts: unknown) {
         seen.customs++;
         seen.opts = opts;
-        const tui = { terminal, requestRender() { seen.renders++; } };
+        const tui = { terminal, stop() { seen.lifecycle.push('stop'); }, start() { seen.lifecycle.push('start'); },
+          requestRender(force?: boolean) { seen.renders++; if (force) seen.lifecycle.push('full render'); } };
         return new Promise(resolve => {
           seen.component = factory(tui, { fg: (_color: string, text: string) => text, bold: (text: string) => text },
-            { matches: (data: string, id: string) => data === id ||
-              (data === altBinding?.key && id === altBinding.id) ||
+            { matches: (data: string, id: string) => id === external ? data === (altBinding?.id === external ? altBinding.key : ctrlG)
+              : data === id || (data === altBinding?.key && id === altBinding.id) ||
               (data === '\x03' && id === 'tui.select.cancel') }, (value: unknown) => { seen.finishes++; resolve(value); });
         });
       },
@@ -1211,6 +1226,58 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
   await pi.start('startup');
   const original = pi.state.result;
   pi.state.result = (command, args) => args[1] === 'ask' ? { code: 0, killed: false, stdout: '{"ask":true}\n', stderr: '' } : original(command, args);
+  const beforeTransfer = pi.calls.length;
+  const transfer = open('Q?', 20, 40, 'tui', [], false, undefined, messageBranch);
+  await settled();
+  transfer.seen.component.focused = true;
+  startDraft(transfer);
+  transfer.keys(`# Отчёт\n\n${pastedMarker}\n`);
+  const transferEditor = transfer.editors[0]!;
+  const expandedDraft = '# Отчёт\n\nНачало\n\nКонец\n';
+  const revised = '# Отчёт\n\nТолько лог\n\n';
+  assert.ok(transfer.render().includes(pastedMarker));
+  edit = async () => revised;
+  transfer.keys(ctrlG);
+  await settled();
+  assert.deepEqual(transfers, [[expandedDraft, transfer.controller.signal]]);
+  assert.equal(transferEditor.text, revised);
+  assert.equal(transferEditor.cursor, revised.length);
+  assert.equal(transferEditor.replacements, 1);
+  assert.equal(transferEditor.focused, true);
+  transfer.keys('tui.editor.cursorLeft', 'tui.editor.cursorLeft');
+  const position = transferEditor.cursor;
+  for (const reply of [async () => revised, async () => revised.replaceAll('\n', '\r\n'), async () => undefined,
+    async () => { throw new Error('editor failed'); }]) {
+    edit = reply;
+    transfer.keys(ctrlG);
+    await settled();
+    assert.deepEqual(transfers.at(-1), [revised, transfer.controller.signal]);
+    assert.equal(transferEditor.text, revised);
+    assert.equal(transferEditor.cursor, position);
+    assert.equal(transferEditor.replacements, 1);
+    assert.equal(transferEditor.focused, true);
+  }
+  edit = async () => '';
+  transfer.keys(ctrlG);
+  await settled();
+  assert.equal(transfers.length, 6);
+  assert.equal(transferEditor.text, '');
+  assert.equal(transferEditor.cursor, 0);
+  assert.equal(transferEditor.replacements, 2);
+  assert.equal(transferEditor.focused, true);
+  transfer.keys('tui.input.submit');
+  assert.deepEqual(transfer.editors, [transferEditor]);
+  assert.equal(transfer.seen.customs, 1);
+  assert.equal(transfer.seen.finishes, 0);
+  assert.deepEqual(transfer.emits(), [pair[0]]);
+  assert.deepEqual(transfer.inputs, []);
+  assert.deepEqual(transfer.selects, []);
+  transfer.keys('\x1b', escape);
+  assert.deepEqual((await transfer.result).details, { answer: null, cancelled: true });
+  assert.deepEqual(transfer.emits(), pair);
+  assert.deepEqual(pi.calls.slice(beforeTransfer).map(call => (call[1] as string[]).slice(1, 3)), [['ask', 'check']]);
+  edit = async () => undefined;
+
   const matching = ['Пример', 'Свой ответ'];
   const rpcLabels = ['Пример (рекомендую)', 'Свой ответ (вариант 2)', choices[2], choices[3]];
   const custom = 'Первый.\n\n| Второй.';
@@ -1476,8 +1543,7 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
   assert.deepEqual(draft.emits(), pair);
 
   for (const [manager, binding, key] of [[undefined, undefined, altM], [messageBranch, 'tui.editor.cursorLeft', altM],
-    [messageBranch, 'tui.editor.cursorLeft', csiAltM], [messageBranch, 'tui.altScreen.halfPageUp', altM],
-    [messageBranch, 'app.editor.external', altM]] as const) {
+    [messageBranch, 'tui.editor.cursorLeft', csiAltM], [messageBranch, 'tui.altScreen.halfPageUp', altM]] as const) {
     const before = pi.calls.length;
     const panel = open('Q?', 20, 40, 'tui', [], false, undefined, manager, binding ? { id: binding, key } : undefined);
     await settled();
@@ -1494,6 +1560,19 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
     assert.deepEqual((await panel.result).details, { answer: null, cancelled: true });
     assert.deepEqual(pi.calls.slice(before).map(call => (call[1] as string[]).slice(1, 3)), [['ask', 'check']]);
   }
+
+  const remapped = open('Q?', 20, 40, 'tui', [], false, undefined, messageBranch, { id: external, key: altM });
+  await settled();
+  remapped.seen.component.focused = true;
+  startDraft(remapped);
+  remapped.keys('AB', altM);
+  await settled();
+  assert.deepEqual(transfers.at(-1), ['AB', remapped.controller.signal]);
+  assert.deepEqual(remapped.editors[0]!.events, ['AB']);
+  assert.ok(remapped.render().includes(`AB${remapped.marker}`));
+  assert.ok(!remapped.render().some(line => line.includes('Alt+M')));
+  remapped.keys(fieldEscape, escape);
+  assert.deepEqual((await remapped.result).details, { answer: null, cancelled: true });
 
   for (const read of [false, true]) {
     const before = pi.calls.length;
