@@ -2,7 +2,7 @@ import { chmodSync, constants, existsSync, mkdirSync, rmSync, statSync, unlinkSy
 import { mkdtemp, open, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { registerAsk } from './ask.js';
+import { DraftCleanupError, registerAsk } from './ask.js';
 import type { AskEvents, AskTool, EditDraft } from './ask.js';
 import { completionSource, openCompletions, scopeCodes } from './open-completions.js';
 import type { CompletionItem, OpenCatalog } from './open-completions.js';
@@ -92,7 +92,11 @@ export async function editDraftFile(draft: string, signal: AbortSignal, configur
       await file.close();
     }
   } finally {
-    await rm(directory, { recursive: true, force: true });
+    try {
+      await rm(directory, { recursive: true, force: true });
+    } catch {
+      throw new DraftCleanupError();
+    }
   }
 }
 

@@ -2,6 +2,10 @@ export interface AskParams { question: string; options: string[] }
 
 export type EditDraft = (draft: string, signal: AbortSignal) => Promise<string | undefined>;
 
+export class DraftCleanupError extends Error {
+  constructor() { super('mypi_ask could not remove the temporary draft'); }
+}
+
 export interface AskTui { terminal: { rows: number; columns: number }; stop(): void; start(): void; requestRender(force?: boolean): void }
 
 export interface AskTheme { fg(color: string, text: string): string; bold(text: string): string }
@@ -208,7 +212,7 @@ function askComponent(question: string, list: string[], assistantText: string | 
   let questionWin: number | undefined, questionLastOffset = 0;
   let reading = false, messageOffset = 0;
   let editing = false, focused = false, editor: AskEditor | undefined;
-  let busy = false, finished = false, editorFailed = false;
+  let busy = false, finished = false, editorFailure: 'edit' | 'cleanup' | undefined;
   let editorLayoutWidth = 80, panelWidth: number | undefined;
   const questionMoves: (-1 | 1)[] = [];
   const messageMoves: (-1 | 1 | 'pageUp' | 'pageDown')[] = [];
@@ -235,13 +239,14 @@ function askComponent(question: string, list: string[], assistantText: string | 
         if (!signal.aborted) {
           const text = await edit(draft, signal);
           if (text !== undefined && normalizeDraft(text) !== normalizeDraft(draft)) {
-            if (/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/.test(text)) editorFailed = true;
+            if (/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/.test(text)) editorFailure = 'edit';
             else replacement = text;
           }
         }
       }
-    } catch {
-      editorFailed = !signal.aborted;
+    } catch (error) {
+      if (error instanceof DraftCleanupError) editorFailure = 'cleanup';
+      else if (!signal.aborted) editorFailure = 'edit';
     } finally {
       if (stopped) tui.start();
     }
@@ -251,7 +256,7 @@ function askComponent(question: string, list: string[], assistantText: string | 
       invalidate();
     }
     tui.requestRender(stopped);
-    if (signal.aborted) close(undefined);
+    if (signal.aborted) close(undefined, editorFailure === 'cleanup' ? new DraftCleanupError() : undefined);
     else if (!finished && editing && !reading && editor === field && replacement !== undefined) field.setText!(replacement);
   };
   const minEditorLayoutWidth = (editor: AskEditor) => {
@@ -340,7 +345,8 @@ function askComponent(question: string, list: string[], assistantText: string | 
             const full = 'Esc к списку · Alt+M агент';
             const editorHint = canRead('\x1bm') && canRead('\x1b[109;3u')
               ? (cellWidth(full) <= width ? full : 'Esc · Alt+M агент') : 'Esc к списку';
-            out.push(dim(fit(editorFailed ? 'Сбой редактора · текст не изменён' : editorHint, width)));
+            const warning = editorFailure === 'cleanup' ? 'Не удалось удалить временный файл' : 'Сбой редактора · текст не изменён';
+            out.push(dim(fit(editorFailure ? warning : editorHint, width)));
           }
         } else if (limit > 0 && width > 0) out.push(dim('…'));
         cachedWidth = width;
@@ -407,14 +413,15 @@ function askComponent(question: string, list: string[], assistantText: string | 
         else if (kb.matches(data, 'tui.select.pageDown')) messageMoves.push('pageDown');
         else return;
       } else if (editing && editor) {
-        editorFailed = false;
+        editorFailure = undefined;
         if (host.matchesKey(data, 'escape')) editing = false;
         else if (host.matchesKey(data, 'alt+m') && canRead(data)) read();
         else if (editDraft && kb.matches(data, 'app.editor.external')) {
           if (typeof editor.getExpandedText === 'function' && typeof editor.setText === 'function'
             && typeof tui.stop === 'function' && typeof tui.start === 'function' && typeof tui.requestRender === 'function') {
             void editExternally(editor, editDraft).catch(() =>
-              close(undefined, new Error('mypi_ask could not restore the terminal after external editing')));
+              close(undefined, new Error('mypi_ask could not restore the terminal after external editing' +
+                (editorFailure === 'cleanup' ? '; temporary draft cleanup also failed' : ''))));
           }
           return;
         } else {

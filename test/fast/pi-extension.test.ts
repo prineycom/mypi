@@ -7,7 +7,7 @@ import { dirname, isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CODEMODE_GUIDELINE, editDraftFile, install, isEscape } from '../../.pi/extensions/mypi-lib/install.js';
 import type { RunCli } from '../../.pi/extensions/mypi-lib/install.js';
-import { cellWidth, wrapQuestion } from '../../.pi/extensions/mypi-lib/ask.js';
+import { cellWidth, DraftCleanupError, wrapQuestion } from '../../.pi/extensions/mypi-lib/ask.js';
 import { runtimeDir } from '../../.pi/extensions/mypi-lib/runtime-dir.js';
 import { childFrame, frame, parentFrame, peerFrame, startFrame } from '../../src/modules/events/public.js';
 import { pointerLine } from '../../src/shared/switch-pointer.js';
@@ -1397,6 +1397,66 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
   assert.deepEqual(interrupted.seen.lifecycle, terminalCycle);
   assert.deepEqual(interrupted.emits(), pair);
   assert.deepEqual(askCalls(), [['ask', 'check'], ['journal', 'add'], ['ask', 'check']]);
+
+  const cleanupMessage = 'mypi_ask could not remove the temporary draft';
+  const cleanupWarning = 'Не удалось удалить временный файл';
+  for (const [abort, failedCleanup] of [[true, true], [false, true], [true, false]] as const) {
+    const before = pi.calls.length;
+    const panel = open('Q?', 20, 40, 'tui', [], false, undefined, messageBranch);
+    const outcome = panel.result.then((value: unknown) => ({ value }), (error: unknown) => ({ error }));
+    await settled();
+    panel.seen.component.focused = true;
+    startDraft(panel);
+    panel.keys('Original draft', 'tui.editor.cursorLeft');
+    const field = panel.editors[0]!;
+    const position = field.cursor;
+    let fail!: (error: Error) => void;
+    edit = () => new Promise((_resolve, reject) => { fail = reject; });
+    let lifecycleAtFinish: string[] | undefined;
+    panel.seen.failOn = phase => { if (phase === 'finish') lifecycleAtFinish = panel.seen.lifecycle.slice(); };
+    panel.keys(ctrlG);
+    if (abort) panel.controller.abort();
+    assert.equal(panel.seen.finishes, 0);
+    assert.deepEqual(panel.emits(), [pair[0]]);
+    assert.deepEqual(panel.seen.lifecycle, ['stop']);
+    const cause = new Error('private draft and path');
+    const failure = failedCleanup ? Object.assign(new DraftCleanupError(), { cause }) : new Error(cleanupMessage, { cause });
+    fail(failure);
+    await settled();
+    assert.deepEqual(panel.seen.lifecycle, terminalCycle);
+    assert.equal(field.text, 'Original draft');
+    assert.equal(field.cursor, position);
+    assert.equal(field.replacements, 0);
+    assert.deepEqual(panel.editors, [field]);
+    if (!abort) {
+      assert.equal(panel.seen.finishes, 0);
+      assert.deepEqual(panel.emits(), [pair[0]]);
+      const frame = panel.render();
+      assert.ok(frame.includes(cleanupWarning));
+      assert.ok(!frame.join('\n').includes(cause.message));
+      assert.ok(frame.includes(`Original draf${panel.marker}t`));
+      panel.keys('!');
+      assert.equal(field.text, 'Original draf!t');
+      assert.ok(!panel.render().includes(cleanupWarning));
+      panel.keys('\x1b', escape);
+    }
+    const result = await outcome;
+    if (abort && failedCleanup) {
+      assert.deepEqual(result, { error: new DraftCleanupError() });
+      assert.deepEqual(lifecycleAtFinish, terminalCycle);
+    } else {
+      const details = { answer: null, cancelled: true };
+      assert.deepEqual(result, { value: { details, content: [{ type: 'text', text: JSON.stringify(details) }] } });
+    }
+    const renders = panel.seen.renders;
+    panel.keys('tui.input.submit', ctrlG, '\x1b');
+    field.onSubmit!('Late answer');
+    panel.controller.abort();
+    assert.equal(panel.seen.renders, renders);
+    assert.equal(panel.seen.finishes, 1);
+    assert.deepEqual(panel.emits(), pair);
+    assert.deepEqual(pi.calls.slice(before).map(call => (call[1] as string[]).slice(1, 3)), [['ask', 'check']]);
+  }
 
   for (const [failAt, finishThrows] of [['start', false], ['full render', true]] as const) {
     const before = pi.calls.length;
