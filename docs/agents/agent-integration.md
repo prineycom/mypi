@@ -48,22 +48,34 @@ Read when: starting, configuring or diagnosing Claude Code or Pi in this checkou
   The conversation stays above the panel; the list does not repeat the assistant's message.
   Tab from the list opens the visible text before the tool call in the current assistant
   message. If there is none, it opens the latest earlier assistant message with visible
-  text on the current branch. Tool output does not count, and if there is no such
-  text, there is no Tab hint or reading view. The view replaces the list in the same panel
-  and starts at the first line. Use ↑/↓ to scroll by one line or PgUp/PgDn by one page.
-  Enter does not answer in this view, and Escape returns to the selected option and the
-  question's scroll position.
+  text on the current branch. Tool output does not count. Alt+M from the draft opens the
+  same view if that binding is free; in the draft Tab belongs to the editor. If there is
+  no such text, neither view nor reading shortcut is available. The view opens in the
+  same panel at the first line. Use ↑/↓ to scroll by one line or PgUp/PgDn by one page.
+  Enter does not answer in this view. Escape returns to where reading started: the same
+  option and question scroll position, or the draft with its text, cursor and focus
+  restored even after resizing. Reading does not scroll the question.
   The first option is marked «(рекомендую)», followed by the other choices, «Не понимаю
-  вопрос — поясни», and «Своё слово» last, which opens a text input. Outside the TUI it uses
-  a select with the same options. It returns `{"answer","custom"}`, `{"answer":null,"explain":true}`
-  for «Не понимаю вопрос — поясни» (the agent asks the same decision again in plain words with
-  the same options), `{"answer":null,"cancelled":true}` when Escape closes the question from
-  the list, select or text input (or the input is empty), and an error result without asking
-  when the session has no interactive UI. While a question is open (the select or panel and the «Своё слово»
-  input) the tool emits `herdr:blocked` `{active:true,label:"mypi_ask"}` on the Pi
-  extension event bus (`pi.events`) and `{active:false}` when the question ends, however
-  it ends; Herdr's Pi extension shows the tab as blocked meanwhile. Without a UI nothing
-  is emitted. After an answer (an option or «Своё слово»), in a session with a key, the
+  вопрос — поясни», and «Свой ответ» last. Only the last row opens Pi's multiline editor
+  in the panel, even if an ordinary option has the same label. Draft text wraps to fit
+  the screen; wrapping does not add line breaks to the answer. Pi's configured newline
+  and submit bindings apply (by default Shift+Enter or Ctrl+J for a newline and Enter to
+  submit). Pasting paragraphs does not submit them. Submission trims outer whitespace
+  and keeps internal line breaks; blank input leaves the editor open. Escape from the
+  editor returns to the list without answering; Escape from the list cancels the question.
+  Outside the panel the tool uses a select and a separate input for «Свой ответ». When
+  labels collide, only the display of the conflicting ordinary options is qualified with
+  ` (вариант N)`; the result uses the original option text. Cancelling either dialog or
+  submitting blank text in that separate input cancels the question.
+  It returns `{"answer","custom"}`, `{"answer":null,"explain":true}` for «Не понимаю вопрос — поясни»
+  (the agent asks the same decision again in plain words with the same options),
+  `{"answer":null,"cancelled":true}` when the question is cancelled, and an error result
+  without asking when the session has no interactive UI. While a question is open (the
+  panel or the select and «Свой ответ» input) the tool emits `herdr:blocked`
+  `{active:true,label:"mypi_ask"}` on the Pi extension event bus (`pi.events`) and
+  `{active:false}` when the question ends, however it ends; Herdr's Pi extension shows the
+  tab as blocked meanwhile. Without a UI nothing is emitted. After an answer (an option
+  or «Свой ответ»), in a session with a key, the
   extension runs `mypi journal add --kind decision --data <{by: engineer, question,
   options, chosen, session}> -s <the key's scope>` and ignores its failure; «Не понимаю
   вопрос — поясни» and a cancel record nothing. Before showing a question, in a session

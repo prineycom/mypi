@@ -472,15 +472,19 @@ test('pi extension mypi_ask records the engineer\'s answer as a decision', async
     { cwd: root, timeout: 20000 }];
   const decision = (chosen: string) => ['node', [cli, 'journal', 'add', '--kind', 'decision', '--data',
     JSON.stringify({ by: 'engineer', question: 'Q?\n\nWhy.', options: ['A', 'B'], chosen, session: 's1' }), '-s', 'task:MP-12'], { cwd: root, timeout: 5000 }];
-  const own = 'Своё решение целиком: ' + 'слово '.repeat(200).trim();
-  const typed = await ask(['Своё слово', own]);
-  assert.deepEqual(typed.result.details, { answer: own, custom: true });
+  const own = 'Своё решение целиком: ' + 'слово '.repeat(200).trim() + '\n\n| 2 | А | Б.';
+  const typed = await ask(['Свой ответ', own]);
+  const details = { answer: own, custom: true };
+  assert.deepEqual(typed.result, { details, content: [{ type: 'text', text: JSON.stringify(details) }] });
   assert.deepEqual(typed.calls, [askCheck, decision(own)]);
   assert.deepEqual((await ask(['B'])).calls, [askCheck, decision('B')]);
   const explained = await ask(['Не понимаю вопрос — поясни']);
   assert.deepEqual(explained.result.details, { answer: null, explain: true });
   assert.deepEqual(explained.calls, [askCheck]);
   assert.deepEqual((await ask([undefined])).calls, []);
+  const unknown = await ask(['unknown']);
+  assert.deepEqual(unknown.result.details, { answer: null, cancelled: true });
+  assert.deepEqual(unknown.calls, [askCheck]);
   pi.state.result = () => { throw new Error('spawn node ENOENT'); };
   assert.deepEqual((await ask(['A (рекомендую)'])).result.details, { answer: 'A', custom: false });
 });
@@ -629,11 +633,12 @@ test('pi extension /grill runs the grill skill', async () => {
   assert.equal(pi.commands.get('grill')!.getArgumentCompletions, undefined);
 });
 
-test('pi extension mypi_ask asks one question with the recommendation first and the engineer\'s own word last', async () => {
+test('pi extension mypi_ask asks one question with the recommendation first and the engineer\'s own answer last', async () => {
   const pi = stub();
   install(pi.api, root, serve, undefined);
   const tool = pi.tools.get('mypi_ask');
   assert.equal(tool.label, 'mypi ask');
+  assert.match(tool.description, /«Свой ответ» for a typed answer/);
   assert.equal(tool.executionMode, 'sequential');
   assert.equal('exposure' in tool, false);
   assert.equal(tool.parameters.properties.options.minItems, 2);
@@ -654,7 +659,7 @@ test('pi extension mypi_ask asks one question with the recommendation first and 
   assert.deepEqual(recommended.result.details, { answer: 'A', custom: false });
   assert.equal(recommended.result.content[0].text, JSON.stringify({ answer: 'A', custom: false }));
   assert.equal(recommended.result.isError, undefined);
-  assert.deepEqual(recommended.selects, [['Q?', ['A (рекомендую)', 'B', 'Не понимаю вопрос — поясни', 'Своё слово'], { signal: recommended.signal }]]);
+  assert.deepEqual(recommended.selects, [['Q?', ['A (рекомендую)', 'B', 'Не понимаю вопрос — поясни', 'Свой ответ'], { signal: recommended.signal }]]);
   assert.deepEqual(recommended.inputs, []);
   assert.deepEqual(recommended.emits, pair);
   const b = await ask(['B']);
@@ -666,9 +671,9 @@ test('pi extension mypi_ask asks one question with the recommendation first and 
   assert.equal(explain.result.isError, undefined);
   assert.deepEqual(explain.inputs, []);
   assert.deepEqual(explain.emits, pair);
-  const own = await ask(['Своё слово', ' текст ']);
+  const own = await ask(['Свой ответ', ' текст ']);
   assert.deepEqual(own.result.details, { answer: 'текст', custom: true });
-  assert.deepEqual(own.inputs, [['Своё слово:', undefined, { signal: own.signal }]]);
+  assert.deepEqual(own.inputs, [['Свой ответ:', undefined, { signal: own.signal }]]);
   assert.deepEqual(own.emits, pair);
   const escape = await ask([undefined]);
   assert.deepEqual(escape.result.details, { answer: null, cancelled: true });
@@ -676,10 +681,10 @@ test('pi extension mypi_ask asks one question with the recommendation first and 
   assert.equal(escape.result.isError, undefined);
   assert.deepEqual(escape.inputs, []);
   assert.deepEqual(escape.emits, pair);
-  const inputEscape = await ask(['Своё слово', undefined]);
+  const inputEscape = await ask(['Свой ответ', undefined]);
   assert.deepEqual(inputEscape.result.details, { answer: null, cancelled: true });
   assert.deepEqual(inputEscape.emits, pair);
-  const blank = await ask(['Своё слово', '  ']);
+  const blank = await ask(['Свой ответ', '  ']);
   assert.deepEqual(blank.result.details, { answer: null, cancelled: true });
   assert.deepEqual(blank.emits, pair);
   const headless = await ask(['A (рекомендую)'], false);
@@ -715,14 +720,63 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
   const pi = stub();
   install(pi.api, root, serve, undefined);
   const tool = pi.tools.get('mypi_ask');
-  const open = (question: string, rows = 20, columns = 40, mode = 'tui', answers: (string | undefined)[] = [], preAborted = false, options = ['A', 'B'],
-    sessionManager?: { getSessionFile(): string | undefined; getBranch?(): readonly unknown[] }) => {
+  const threeCellGrapheme = 'किः';
+  const open = (question: string, rows = 20, columns = 40, mode = 'tui', answers: (string | number | undefined)[] = [], preAborted = false, options = ['A', 'B'],
+    sessionManager?: { getSessionFile(): string | undefined; getBranch?(): readonly unknown[] }, altBinding?: { id: string; key: string }) => {
     const inputs: unknown[][] = [], selects: unknown[][] = [];
     const seen: { opts?: unknown; renders: number; customs: number; finishes: number; reads: number; component?: any } =
       { renders: 0, customs: 0, finishes: 0, reads: 0 };
     const controller = new AbortController();
     const terminal = { rows, columns };
-    const ctx = { hasUI: true, mode, sessionManager: sessionManager && {
+    const editors: Editor[] = [];
+    const marker = '\x1b_pi:test-cursor\x07';
+    class Editor {
+      focused = false;
+      text = '';
+      cursor = 0;
+      events: string[] = [];
+      frames: { width: number; focused: boolean }[] = [];
+      verticalWidths: number[] = [];
+      onSubmit?: (value: string) => void;
+      constructor() { editors.push(this); }
+      invalidate() {}
+      getLines() { return this.text.split('\n'); }
+      render(width: number) {
+        assert.ok(!this.text.includes(threeCellGrapheme) || width >= 4, `editor rendered a three-cell grapheme at width ${width}`);
+        this.frames.push({ width, focused: this.focused });
+        const text = this.focused ? this.text.slice(0, this.cursor) + marker + this.text.slice(this.cursor) : this.text;
+        return text.split('\n');
+      }
+      handleInput(data: string) {
+        this.events.push(data);
+        if (data === 'tui.input.submit') {
+          const submitted = this.text.trim();
+          this.text = '';
+          this.cursor = 0;
+          this.onSubmit?.(submitted);
+          return;
+        }
+        if (data === 'tui.editor.cursorLeft' || (data === altBinding?.key && altBinding.id === 'tui.editor.cursorLeft')) {
+          const previousWidth = this.frames.at(-1)?.width ?? 81;
+          assert.ok(!this.text.includes(threeCellGrapheme) || previousWidth >= 4, `editor moved with stale width ${previousWidth}`);
+          this.cursor = Math.max(0, this.cursor - 1);
+          return;
+        }
+        if (data === 'tui.editor.cursorRight') { this.cursor = Math.min(this.text.length, this.cursor + 1); return; }
+        if (data === 'tui.editor.cursorUp') {
+          this.verticalWidths.push(this.frames.at(-1)?.width ?? 81);
+          return;
+        }
+        if (data === 'tui.input.tab' || data === 'tui.select.confirm' || data === '\x1bm' || data === '\x03') return;
+        const text = data.startsWith('\x1b[200~') && data.endsWith('\x1b[201~') ? data.slice(6, -6).replaceAll('\t', '    ')
+          : data === 'tui.input.newLine' ? '\n' : data;
+        this.text = this.text.slice(0, this.cursor) + text + this.text.slice(this.cursor);
+        this.cursor += text.length;
+      }
+    }
+    const askEditorHost = { Editor, CURSOR_MARKER: marker, visibleWidth: (grapheme: string) => grapheme === threeCellGrapheme ? 3 : cellWidth(grapheme),
+      matchesKey: (data: string, key: string) => key === 'escape' ? data === '\x1b' : key === 'alt+m' && (data === '\x1bm' || data === '\x1b[109;3u') };
+    const ctx = { hasUI: true, mode, askEditorHost, sessionManager: sessionManager && {
       getSessionFile: () => sessionManager.getSessionFile(),
       getBranch: sessionManager.getBranch && (() => { seen.reads++; return sessionManager.getBranch!(); }),
     }, ui: {
@@ -732,18 +786,25 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
         const tui = { terminal, requestRender() { seen.renders++; } };
         return new Promise(resolve => {
           seen.component = factory(tui, { fg: (_color: string, text: string) => text, bold: (text: string) => text },
-            { matches: (data: string, id: string) => data === id }, (value: unknown) => { seen.finishes++; resolve(value); });
+            { matches: (data: string, id: string) => data === id ||
+              (data === altBinding?.key && id === altBinding.id) ||
+              (data === '\x03' && id === 'tui.select.cancel') }, (value: unknown) => { seen.finishes++; resolve(value); });
         });
       },
       async input(...args: unknown[]) { inputs.push(args); return answers.shift(); },
-      async select(...args: unknown[]) { if (mode === 'tui') throw new Error('select in the TUI'); selects.push(args); return answers.shift(); },
+      async select(title: string, labels: string[], opts: unknown) {
+        if (mode === 'tui') throw new Error('select in the TUI');
+        selects.push([title, labels, opts]);
+        const answer = answers.shift();
+        return typeof answer === 'number' ? labels[answer] : answer;
+      },
     } };
     if (preAborted) controller.abort();
     const from = pi.emits.length;
     const result = tool.execute('call-1', { question, options }, controller.signal, undefined, ctx);
     const keys = (...ids: string[]) => { for (const id of ids) seen.component.handleInput(id); };
     const emits = () => pi.emits.slice(from);
-    return { result, inputs, selects, seen, controller, keys, emits, terminal, render: (width = terminal.columns) => seen.component.render(width) as string[] };
+    return { result, inputs, selects, seen, controller, keys, emits, terminal, editors, marker, render: (width = terminal.columns) => seen.component.render(width) as string[] };
   };
   const hint = '↑↓ выбор · ←→ текст · Enter · Esc';
   const contextHint = '↑↓ выбор ←→ текст Enter Esc Tab агент';
@@ -753,7 +814,7 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
   const previous = message('assistant', text('Previous explanation.'));
   const toolResult = message('toolResult', text('TOOL_OUTPUT'));
   const branch = (...entries: unknown[]) => ({ getSessionFile: () => undefined, getBranch: () => entries });
-  const choices = ['A (рекомендую)', 'B', 'Не понимаю вопрос — поясни', 'Своё слово'];
+  const choices = ['A (рекомендую)', 'B', 'Не понимаю вопрос — поясни', 'Свой ответ'];
   const tail = (cursor: number, labels = choices) => labels.map((label, index) => (index === cursor ? '› ' : '  ') + label);
   const within = (lines: string[], rows: number, width = 40) => {
     assert.equal(lines.length, rows);
@@ -1003,12 +1064,126 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
   assert.deepEqual(narrow.render(1), ['›']);
   narrow.keys('tui.select.confirm');
   assert.deepEqual((await narrow.result).details, { answer: wideLabel, custom: false });
-  const own = open('Q?', 20, 40, 'tui', [' текст ']);
-  own.keys('tui.select.down', 'tui.select.down', 'tui.select.down', 'tui.select.confirm');
-  const ownResult = await own.result;
-  assert.deepEqual(ownResult.details, { answer: 'текст', custom: true });
-  assert.deepEqual(own.inputs, [['Своё слово:', undefined, { signal: own.controller.signal }]]);
+  const startDraft = (panel: ReturnType<typeof open>) => panel.keys('tui.select.up', enter);
+  const own = open('Q?');
+  startDraft(own);
+  own.seen.component.focused = true;
+  const emptyDraft = own.render();
+  assert.ok(emptyDraft.includes('Свой ответ'));
+  assert.equal(own.editors.length, 1);
+  assert.deepEqual(own.inputs, []);
+  own.keys('  ', 'tui.input.submit');
+  assert.deepEqual(own.render(), emptyDraft);
+  assert.equal(own.seen.finishes, 0);
+  own.keys('\x1b[200~Первый абзац.\n\nВторой абзац.  \x1b[201~');
+  assert.ok(own.render().includes('Первый абзац.'));
+  assert.equal(own.seen.finishes, 0);
+  own.keys('tui.input.submit');
+  assert.deepEqual((await own.result).details, { answer: 'Первый абзац.\n\nВторой абзац.', custom: true });
+  assert.equal(own.seen.finishes, 1);
   assert.deepEqual(own.emits(), pair);
+
+  const thinDraft = open('Q?', 20, 20);
+  thinDraft.seen.component.focused = true;
+  startDraft(thinDraft);
+  thinDraft.keys('漢字', 'tui.editor.cursorLeft');
+  const wideFrame = thinDraft.render();
+  assert.ok(wideFrame.includes(`漢${thinDraft.marker}字`));
+  const wideEditor = thinDraft.editors[0]!;
+  const editorFrames = wideEditor.frames.length;
+  for (const width of [2, 1, 0]) {
+    thinDraft.terminal.columns = width;
+    const frame = thinDraft.render();
+    assert.equal(wideEditor.frames.length, editorFrames, `editor rendered at width ${width}`);
+    assert.ok(frame.length <= Number(width > 0));
+    assert.ok(frame.every(line => cellWidth(line) <= width));
+    assert.equal(thinDraft.seen.finishes, 0);
+  }
+  thinDraft.terminal.columns = 20;
+  assert.deepEqual(thinDraft.render(), wideFrame);
+  assert.deepEqual(thinDraft.editors, [wideEditor]);
+  thinDraft.keys('注', 'tui.input.submit');
+  assert.deepEqual((await thinDraft.result).details, { answer: '漢注字', custom: true });
+  assert.equal(thinDraft.seen.finishes, 1);
+  assert.deepEqual(thinDraft.emits(), pair);
+
+  const threeCellDraft = open('Q?', 20, 4);
+  threeCellDraft.seen.component.focused = true;
+  startDraft(threeCellDraft);
+  threeCellDraft.keys(`${threeCellGrapheme}Z`, 'tui.editor.cursorLeft');
+  const fittingFrame = threeCellDraft.render();
+  assert.ok(fittingFrame.includes(`${threeCellGrapheme}${threeCellDraft.marker}Z`));
+  threeCellDraft.terminal.columns = 3;
+  assert.deepEqual(threeCellDraft.render(), ['…']);
+  assert.equal(threeCellDraft.seen.finishes, 0);
+  threeCellDraft.terminal.columns = 4;
+  assert.deepEqual(threeCellDraft.render(), fittingFrame);
+  assert.equal(threeCellDraft.editors.length, 1);
+  threeCellDraft.keys('!', 'tui.input.submit');
+  assert.deepEqual((await threeCellDraft.result).details, { answer: `${threeCellGrapheme}!Z`, custom: true });
+  assert.equal(threeCellDraft.seen.finishes, 1);
+  assert.deepEqual(threeCellDraft.emits(), pair);
+
+  const burstDraft = open('Q?', 20, 3);
+  burstDraft.seen.component.focused = true;
+  startDraft(burstDraft);
+  assert.ok(burstDraft.render().includes(burstDraft.marker));
+  const burstEditor = burstDraft.editors[0]!;
+  assert.deepEqual(burstEditor.frames.at(-1), { width: 3, focused: true });
+  const pasteGrapheme = `\x1b[200~${threeCellGrapheme}Z\x1b[201~`;
+  burstDraft.keys(pasteGrapheme, 'tui.editor.cursorLeft');
+  assert.deepEqual(burstEditor.events, [pasteGrapheme, 'tui.editor.cursorLeft']);
+  assert.deepEqual(burstDraft.render(), ['…']);
+  assert.equal(burstDraft.seen.finishes, 0);
+  burstDraft.terminal.columns = 4;
+  assert.ok(burstDraft.render().includes(`${threeCellGrapheme}${burstDraft.marker}Z`));
+  assert.deepEqual(burstDraft.editors, [burstEditor]);
+  burstDraft.keys('!', 'tui.input.submit');
+  assert.deepEqual((await burstDraft.result).details, { answer: `${threeCellGrapheme}!Z`, custom: true });
+  assert.equal(burstDraft.seen.finishes, 1);
+  assert.deepEqual(burstDraft.emits(), pair);
+
+  const resizedDraft = open('Q?', 20, 40, 'tui', [], false, undefined, branch(previous));
+  const draftLine = '0123456789'.repeat(3);
+  const up = 'tui.editor.cursorUp';
+  resizedDraft.seen.component.focused = true;
+  startDraft(resizedDraft);
+  resizedDraft.keys(draftLine);
+  resizedDraft.render(40);
+  const resizedEditor = resizedDraft.editors[0]!;
+  assert.deepEqual(resizedEditor.frames, [{ width: 40, focused: true }]);
+  resizedDraft.keys('\x1bm');
+  resizedDraft.terminal.columns = 22;
+  assert.ok(resizedDraft.render(20).at(-1)?.includes('Esc к полю'));
+  resizedDraft.keys(escape, up, up);
+  assert.deepEqual(resizedEditor.verticalWidths, [20, 20]);
+  assert.equal(resizedEditor.frames.length, 2);
+  resizedDraft.keys('\x1bm');
+  resizedDraft.terminal.columns = 42;
+  assert.ok(resizedDraft.render(40).at(-1)?.includes('Esc к полю'));
+  resizedDraft.keys(escape, up);
+  assert.deepEqual(resizedEditor.verticalWidths, [20, 20, 40]);
+  resizedDraft.keys('\x1b');
+  assert.ok(resizedDraft.render(24).includes(tail(3)[3]!));
+  resizedDraft.keys(enter, up);
+  assert.deepEqual(resizedEditor.verticalWidths, [20, 20, 40, 24]);
+  assert.deepEqual(resizedEditor.events, [draftLine, up, up, up, up]);
+  assert.deepEqual(resizedDraft.editors, [resizedEditor]);
+  assert.equal(resizedDraft.seen.finishes, 0);
+  resizedDraft.keys('tui.input.submit');
+  assert.deepEqual((await resizedDraft.result).details, { answer: draftLine, custom: true });
+  assert.equal(resizedDraft.seen.finishes, 1);
+  assert.deepEqual(resizedDraft.emits(), pair);
+
+  const abandon = open('Q?');
+  startDraft(abandon);
+  abandon.keys('Черновик', '\x1b');
+  assert.deepEqual(abandon.render().slice(-5), [...tail(3), hint]);
+  assert.equal(abandon.seen.finishes, 0);
+  abandon.keys(escape);
+  assert.deepEqual((await abandon.result).details, { answer: null, cancelled: true });
+  assert.deepEqual(abandon.inputs, []);
+  assert.deepEqual(abandon.emits(), pair);
   const explain = open('Q?');
   explain.keys('tui.select.down', 'tui.select.down', 'tui.select.confirm');
   assert.deepEqual((await explain.result).details, { answer: null, explain: true });
@@ -1028,7 +1203,7 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
   const rpc = open('Q?', 20, 40, 'rpc', ['B'], false, undefined, branch(previous));
   assert.equal(rpc.seen.reads, 0);
   assert.deepEqual((await rpc.result).details, { answer: 'B', custom: false });
-  assert.deepEqual(rpc.selects, [['Q?', ['A (рекомендую)', 'B', 'Не понимаю вопрос — поясни', 'Своё слово'], { signal: rpc.controller.signal }]]);
+  assert.deepEqual(rpc.selects, [['Q?', ['A (рекомендую)', 'B', 'Не понимаю вопрос — поясни', 'Свой ответ'], { signal: rpc.controller.signal }]]);
   assert.equal(rpc.seen.customs, 0);
   assert.deepEqual(rpc.emits(), pair);
 
@@ -1036,6 +1211,54 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
   await pi.start('startup');
   const original = pi.state.result;
   pi.state.result = (command, args) => args[1] === 'ask' ? { code: 0, killed: false, stdout: '{"ask":true}\n', stderr: '' } : original(command, args);
+  const matching = ['Пример', 'Свой ответ'];
+  const rpcLabels = ['Пример (рекомендую)', 'Свой ответ (вариант 2)', choices[2], choices[3]];
+  const custom = 'Первый.\n\n| Второй.';
+  for (const mode of ['tui', 'rpc']) {
+    for (const index of [1, 3]) {
+      const before = pi.calls.length;
+      const panel = open('Что добавить?', 20, 40, mode, [index, ` ${custom} `], false, matching, branch(previous));
+      await settled();
+      if (mode === 'tui') {
+        assert.deepEqual(panel.render().slice(-5), [...tail(0, [rpcLabels[0]!, matching[1]!, choices[2]!, choices[3]!]), contextHint]);
+        if (index === 1) panel.keys('tui.select.down', enter);
+        else {
+          startDraft(panel);
+          assert.ok(panel.render().includes('Свой ответ'));
+          panel.editors[0]!.onSubmit!(` ${custom} \n  `);
+        }
+        assert.equal(panel.seen.customs, 1);
+        assert.equal(panel.seen.reads, 1);
+        assert.equal(panel.seen.finishes, 1);
+        assert.equal(panel.editors.length, Number(index === 3));
+        assert.deepEqual(panel.selects, []);
+        assert.deepEqual(panel.inputs, []);
+      } else {
+        assert.deepEqual(panel.selects, [['Что добавить?', rpcLabels, { signal: panel.controller.signal }]]);
+        assert.deepEqual(panel.inputs, index === 3 ? [['Свой ответ:', undefined, { signal: panel.controller.signal }]] : []);
+        assert.equal(panel.seen.customs, 0);
+        assert.equal(panel.seen.reads, 0);
+      }
+      const chosen = index === 3 ? custom : 'Свой ответ';
+      const details = { answer: chosen, custom: index === 3 };
+      assert.deepEqual(await panel.result, { details, content: [{ type: 'text', text: JSON.stringify(details) }] });
+      assert.deepEqual(panel.emits(), pair);
+      assert.deepEqual(pi.calls.slice(before), [
+        ['node', [cli, 'ask', 'check', '--agent', 'pi', '--native-id', 's1', '--call', 'call-1', '--question', 'Что добавить?',
+          '--options', JSON.stringify(matching)], { cwd: root, timeout: 20000 }],
+        ['node', [cli, 'journal', 'add', '--kind', 'decision', '--data',
+          JSON.stringify({ by: 'engineer', question: 'Что добавить?', options: matching, chosen, session: 's1' }), '-s', 'task:MP-12'],
+        { cwd: root, timeout: 5000 }],
+      ]);
+    }
+  }
+  const takenSuffix = [...matching, 'Свой ответ (вариант 2)', 'Свой ответ'];
+  const duplicate = open('Что добавить?', 20, 40, 'rpc', [2], false, takenSuffix);
+  assert.deepEqual((await duplicate.result).details, { answer: takenSuffix[2], custom: false });
+  assert.deepEqual(duplicate.selects, [['Что добавить?', [rpcLabels[0], 'Свой ответ (вариант 3)', takenSuffix[2], 'Свой ответ (вариант 4)', choices[2], choices[3]],
+    { signal: duplicate.controller.signal }]]);
+  assert.deepEqual(duplicate.inputs, []);
+
   const callsFrom = pi.calls.length;
   const reading = open(question, 20, 40, 'tui', [], false, undefined, messageBranch);
   await settled();
@@ -1175,6 +1398,119 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
   assert.equal(resizeReading.seen.customs, 1);
   assert.equal(resizeReading.seen.finishes, 1);
   assert.deepEqual(resizeReading.emits(), pair);
+
+  const readerHint = '↑↓ PgUp/PgDn · Esc к полю';
+  const altM = '\x1bm', csiAltM = '\x1b[109;3u', fieldEscape = '\x1b';
+  const pageUp = 'tui.select.pageUp', pageDown = 'tui.select.pageDown';
+  const beforeDraft = pi.calls.length;
+  const draft = open(question, 20, 40, 'tui', [], false, undefined, messageBranch);
+  await settled();
+  draft.seen.component.focused = true;
+  draft.render();
+  draft.keys(pageDown, 'tui.select.up', enter, csiAltM, pageDown);
+  assert.deepEqual(draft.render(), [...firstReaderPage.slice(0, -1), readerHint]);
+  assert.equal(draft.editors[0]!.focused, false);
+  draft.keys(pageDown, escape, altM);
+  assert.deepEqual(draft.render(), [messageTitle, ...messageLines.slice(0, 11), readerHint]);
+  draft.keys(pageDown, pageDown);
+  const lastPage = draft.render();
+  assert.deepEqual(lastPage, [messageTitle, ...messageLines.slice(-11), readerHint]);
+  draft.keys(pageDown, pageDown, pageUp);
+  assert.deepEqual(draft.render(), [messageTitle, ...messageLines.slice(lastMessage - 11, lastMessage), readerHint]);
+  draft.keys(escape, fieldEscape);
+  assert.deepEqual(draft.render(), [...saved.slice(0, -5), ...tail(3), contextHint]);
+  draft.keys(enter);
+  const editor = draft.editors[0]!;
+  assert.ok(draft.render().at(-1)?.includes('Alt+M агент'));
+  draft.keys('Сначала', 'tui.input.newLine', 'Добавьте пример.', ...Array<string>(7).fill('tui.editor.cursorLeft'));
+  assert.ok(draft.render().includes(`Добавьте ${draft.marker}пример.`));
+  assert.equal(editor.focused, true);
+  const inputBeforeReading = editor.events.slice();
+  draft.keys(altM, enter, 'tui.input.submit', pageDown);
+  assert.equal(editor.focused, false);
+  draft.terminal.rows = 8;
+  draft.terminal.columns = 20;
+  const compactReader = draft.render();
+  within(compactReader, 6, 20);
+  assert.deepEqual(compactReader.slice(1), [...messageLines.slice(4, 8), '↑↓ · Esc к полю']);
+  assert.deepEqual(editor.events, inputBeforeReading);
+  draft.keys(escape, 'ещё ');
+  assert.ok(draft.render().includes(`Добавьте ещё ${draft.marker}пример.`));
+  assert.deepEqual(editor.frames.at(-1), { width: 20, focused: true });
+  draft.seen.component.focused = false;
+  assert.ok(draft.render().includes('Добавьте ещё пример.'));
+  assert.ok(draft.render().every(line => !line.includes(draft.marker)));
+  draft.seen.component.focused = true;
+  assert.ok(draft.render().includes(`Добавьте ещё ${draft.marker}пример.`));
+  draft.keys(...Array<string>(7).fill('tui.editor.cursorRight'));
+  const pasted = '\x1b[200~\n\nВторой абзац.\t2 | А\nещё\n3\n4\n5\n6\n7\x1b[201~';
+  draft.keys(pasted, 'tui.input.tab', '\x03', enter);
+  assert.deepEqual(editor.events.slice(-4), [pasted, 'tui.input.tab', '\x03', enter]);
+  for (const rows of [8, 4, 3, 0, 12]) {
+    draft.terminal.rows = rows;
+    const frame = draft.render();
+    assert.ok(frame.length <= ({ 8: 6, 4: 2, 3: 1, 0: 0, 12: 8 } as Record<number, number>)[rows]!);
+    assert.equal(frame.some(line => line.includes(`7${draft.marker}`)), rows > 0);
+    assert.equal(draft.render(), frame);
+  }
+  draft.terminal.columns = 40;
+  draft.seen.component.invalidate();
+  assert.ok(draft.render().some(line => line.includes(draft.marker)));
+  assert.deepEqual(editor.frames.at(-1), { width: 40, focused: true });
+  assert.equal(draft.editors.length, 1);
+  assert.equal(draft.seen.reads, 1);
+  assert.equal(draft.seen.customs, 1);
+  assert.equal(draft.seen.finishes, 0);
+  assert.deepEqual(draft.inputs, []);
+  assert.deepEqual(draft.emits(), [pair[0]]);
+  const draftCheck = ['node', [cli, 'ask', 'check', '--agent', 'pi', '--native-id', 's1', '--call', 'call-1', '--question', question,
+    '--options', '["A","B"]'], { cwd: root, timeout: 20000 }];
+  assert.deepEqual(pi.calls.slice(beforeDraft), [draftCheck]);
+  draft.keys('tui.input.submit');
+  const chosen = 'Сначала\nДобавьте ещё пример.\n\nВторой абзац.    2 | А\nещё\n3\n4\n5\n6\n7';
+  const typed = { answer: chosen, custom: true };
+  assert.deepEqual(await draft.result, { details: typed, content: [{ type: 'text', text: JSON.stringify(typed) }] });
+  assert.deepEqual(pi.calls.slice(beforeDraft), [draftCheck, ['node', [cli, 'journal', 'add', '--kind', 'decision', '--data',
+    JSON.stringify({ by: 'engineer', question, options: ['A', 'B'], chosen, session: 's1' }), '-s', 'task:MP-12'], { cwd: root, timeout: 5000 }]]);
+  assert.equal(draft.seen.finishes, 1);
+  assert.deepEqual(draft.emits(), pair);
+
+  for (const [manager, binding, key] of [[undefined, undefined, altM], [messageBranch, 'tui.editor.cursorLeft', altM],
+    [messageBranch, 'tui.editor.cursorLeft', csiAltM], [messageBranch, 'tui.altScreen.halfPageUp', altM],
+    [messageBranch, 'app.editor.external', altM]] as const) {
+    const before = pi.calls.length;
+    const panel = open('Q?', 20, 40, 'tui', [], false, undefined, manager, binding ? { id: binding, key } : undefined);
+    await settled();
+    panel.seen.component.focused = true;
+    startDraft(panel);
+    panel.keys('AB', key);
+    const frame = panel.render();
+    assert.ok(frame.includes(binding === 'tui.editor.cursorLeft' ? `A${panel.marker}B` : `AB${panel.marker}`));
+    assert.deepEqual(panel.editors[0]!.events, ['AB', key]);
+    assert.ok(!frame.some(line => line.includes('Alt+M')), `unexpected Alt+M hint for ${JSON.stringify(key)}`);
+    panel.keys(fieldEscape);
+    assert.deepEqual(panel.render().slice(-5), [...tail(3), manager ? contextHint : hint]);
+    panel.keys(enter, fieldEscape, escape);
+    assert.deepEqual((await panel.result).details, { answer: null, cancelled: true });
+    assert.deepEqual(pi.calls.slice(before).map(call => (call[1] as string[]).slice(1, 3)), [['ask', 'check']]);
+  }
+
+  for (const read of [false, true]) {
+    const before = pi.calls.length;
+    const panel = open('Q?', 20, 40, 'tui', [], false, undefined, messageBranch);
+    await settled();
+    startDraft(panel);
+    panel.keys('Черновик');
+    const submit = panel.editors[0]!.onSubmit!;
+    if (read) panel.keys(altM);
+    panel.controller.abort();
+    panel.keys(enter, 'tui.input.submit', escape, 'tui.input.submit');
+    submit('Поздний ответ');
+    assert.deepEqual((await panel.result).details, { answer: null, cancelled: true });
+    assert.equal(panel.seen.finishes, 1);
+    assert.deepEqual(panel.emits(), pair);
+    assert.deepEqual(pi.calls.slice(before).map(call => (call[1] as string[]).slice(1, 3)), [['ask', 'check']]);
+  }
 
   const beforeAbort = pi.calls.length;
   const abortedReading = open('Q?', 20, 40, 'tui', [], false, undefined, branch(previous));

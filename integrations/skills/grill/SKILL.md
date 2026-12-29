@@ -95,7 +95,7 @@ answer. The tool depends on the agent:
   поясни» («Where /flow waits for the engineer» of `docs/PIPELINE.md`). Claude Code adds
   the free answer itself.
 - Pi — `mypi_ask`: `question` and 2–4 `options`, the recommended one first, without
-  «(рекомендую)», «Не понимаю вопрос — поясни» and «Своё слово» (the tool adds them
+  «(рекомендую)», «Не понимаю вопрос — поясни» and «Свой ответ» (the tool adds them
   itself). The answer comes as `{answer, custom}`, or `{"answer":null,"explain":true}`.
 
 When the engineer chooses «Не понимаю вопрос — поясни», record nothing and ask the same

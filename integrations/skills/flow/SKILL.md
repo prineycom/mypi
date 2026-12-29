@@ -643,8 +643,8 @@ the installed engine is not updated by this run, `docs/agents/installation.md`).
 Every stop listed in «Where /flow waits for the engineer» of `docs/PIPELINE.md` and
 every question of this skill is one `mypi_ask` call: `question` — the literal output
 or finding and one line of reasoning per option; `options` — 2–4 short labels, the
-recommended one first, without «(рекомендую)», «Не понимаю вопрос — поясни» and «Своё
-слово» (the tool adds them). Never ask in plain chat text and never two questions in
+recommended one first, without «(рекомендую)», «Не понимаю вопрос — поясни» and «Свой
+ответ» (the tool adds them). Never ask in plain chat text and never two questions in
 one call. Never weaken a check or report red as green; retry, another path and
 workarounds are the lead's work («On a blocker» of `docs/PIPELINE.md`).
 

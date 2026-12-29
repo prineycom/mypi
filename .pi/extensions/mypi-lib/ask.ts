@@ -8,11 +8,41 @@ export interface AskEvents { emit(channel: string, data: unknown): void }
 
 export interface AskKeybindings { matches(data: string, id: string): boolean }
 
-export interface AskComponent { render(width: number): string[]; handleInput?(data: string): void; invalidate(): void; capturesViewportInput?: boolean }
+export interface AskComponent { render(width: number): string[]; handleInput?(data: string): void; invalidate(): void; capturesViewportInput?: boolean; focused?: boolean }
+
+interface AskEditor {
+  focused: boolean;
+  getLines(): string[];
+  render(width: number): string[];
+  invalidate(): void;
+  handleInput(data: string): void;
+  onSubmit?: (value: string) => void;
+}
+
+interface AskEditorHost {
+  Editor: new (tui: AskTui, theme: {
+    borderColor(text: string): string;
+    selectList: Record<'selectedPrefix' | 'selectedText' | 'description' | 'scrollInfo' | 'noMatch', (text: string) => string>;
+  }) => AskEditor;
+  matchesKey(data: string, key: 'escape' | 'alt+m'): boolean;
+  visibleWidth(text: string): number;
+  CURSOR_MARKER: string;
+}
+
+async function loadEditorHost(): Promise<AskEditorHost> {
+  const specifier: string = '@earendil-works/pi-tui';
+  const { Editor, matchesKey, visibleWidth, CURSOR_MARKER } = await import(specifier) as Partial<AskEditorHost>;
+  if (typeof Editor !== 'function' || typeof matchesKey !== 'function' || typeof visibleWidth !== 'function'
+    || typeof CURSOR_MARKER !== 'string' || !CURSOR_MARKER) {
+    throw new Error('Pi does not provide the mypi_ask editor');
+  }
+  return { Editor, matchesKey, visibleWidth, CURSOR_MARKER };
+}
 
 export interface AskContext {
   hasUI: boolean;
   mode?: string;
+  askEditorHost?: AskEditorHost;
   sessionManager?: { getSessionFile(): string | undefined; getBranch?(): readonly unknown[] };
   ui: {
     select(title: string, options: string[], opts?: { signal?: AbortSignal }): Promise<string | undefined>;
@@ -35,8 +65,31 @@ export interface AskTool {
     Promise<{ content: { type: 'text'; text: string }[]; details: AskDetails; isError?: boolean }>;
 }
 
-const OWN_WORD = 'Своё слово';
+const OWN_ANSWER = 'Свой ответ';
 const EXPLAIN = 'Не понимаю вопрос — поясни';
+
+const KEYBINDINGS = [
+  'tui.editor.cursorUp', 'tui.editor.cursorDown', 'tui.editor.historyPrevious', 'tui.editor.historyNext',
+  'tui.editor.cursorLeft', 'tui.editor.cursorRight', 'tui.editor.cursorWordLeft', 'tui.editor.cursorWordRight',
+  'tui.editor.cursorLineStart', 'tui.editor.cursorLineEnd', 'tui.editor.jumpForward', 'tui.editor.jumpBackward',
+  'tui.editor.pageUp', 'tui.editor.pageDown', 'tui.editor.deleteCharBackward', 'tui.editor.deleteCharForward',
+  'tui.editor.deleteWordBackward', 'tui.editor.deleteWordForward', 'tui.editor.deleteToLineStart', 'tui.editor.deleteToLineEnd',
+  'tui.editor.yank', 'tui.editor.yankPop', 'tui.editor.undo', 'tui.input.newLine', 'tui.input.submit', 'tui.input.tab',
+  'tui.input.copy', 'tui.select.up', 'tui.select.down', 'tui.select.pageUp', 'tui.select.pageDown', 'tui.select.confirm',
+  'tui.select.cancel', 'tui.altScreen.pageUp', 'tui.altScreen.pageDown', 'tui.altScreen.halfPageUp',
+  'tui.altScreen.halfPageDown', 'tui.altScreen.lineUp', 'tui.altScreen.lineDown', 'tui.altScreen.previousPrompt',
+  'tui.altScreen.nextPrompt', 'tui.altScreen.search', 'tui.altScreen.searchNext', 'tui.altScreen.searchPrevious',
+  'tui.altScreen.searchClose', 'tui.altScreen.top', 'tui.altScreen.bottom', 'app.interrupt', 'app.clear', 'app.exit',
+  'app.suspend', 'app.editor.external', 'app.clipboard.pasteImage', 'app.session.new', 'app.session.tree', 'app.session.fork',
+  'app.session.resume', 'app.session.togglePath', 'app.session.toggleSort', 'app.session.toggleNamedFilter',
+  'app.session.rename', 'app.session.delete', 'app.session.deleteNoninvasive', 'app.model.select', 'app.model.cycleForward',
+  'app.model.cycleBackward', 'app.models.save', 'app.thinking.cycle', 'app.thinking.save', 'app.thinking.toggle',
+  'app.tools.expand', 'app.message.copy', 'app.message.followUp', 'app.message.dequeue', 'app.tree.foldOrUp',
+  'app.tree.unfoldOrDown', 'app.tree.editLabel', 'app.tree.toggleLabelTimestamp', 'app.tree.filter.default',
+  'app.tree.filter.noTools', 'app.tree.filter.userOnly', 'app.tree.filter.labeledOnly', 'app.tree.filter.all',
+  'app.tree.filter.cycleForward', 'app.tree.filter.cycleBackward', 'app.models.enableAll', 'app.models.clearAll',
+  'app.models.toggleProvider', 'app.models.reorderUp', 'app.models.reorderDown',
+];
 
 const WIDE: [number, number][] = [
   [0x1100, 0x115f], [0x231a, 0x231b], [0x2329, 0x232a], [0x23e9, 0x23ec], [0x23f0, 0x23f0], [0x23f3, 0x23f3], [0x25fd, 0x25fe], [0x2614, 0x2615],
@@ -137,16 +190,41 @@ function fit(text: string, width: number): string {
   return width < 1 ? '' : out + '…';
 }
 
+type AskChoice = number | { typed: string } | undefined;
+
+const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+
 function askComponent(question: string, list: string[], assistantText: string | undefined, tui: AskTui, theme: AskTheme, kb: AskKeybindings,
-  done: (value: string | undefined) => void): AskComponent {
+  host: AskEditorHost, done: (value: AskChoice) => void): AskComponent {
   let cursor = 0, offset = 0;
   let questionWin: number | undefined, questionLastOffset = 0;
   let reading = false, messageOffset = 0;
+  let editing = false, focused = false, editor: AskEditor | undefined;
+  let editorLayoutWidth = 80, panelWidth: number | undefined;
   const questionMoves: (-1 | 1)[] = [];
   const messageMoves: (-1 | 1 | 'pageUp' | 'pageDown')[] = [];
   let cachedWidth: number | undefined, cachedRows: number | undefined, cachedLines: string[] | undefined;
-  const invalidate = () => { cachedWidth = undefined; cachedRows = undefined; cachedLines = undefined; };
+  const invalidate = () => { cachedWidth = undefined; cachedRows = undefined; cachedLines = undefined; editor?.invalidate(); };
   const dim = (text: string) => theme.fg('dim', text);
+  const updateFocus = () => { if (editor) editor.focused = focused && editing && !reading; };
+  const minEditorLayoutWidth = (editor: AskEditor) => {
+    let width = 1;
+    for (const line of editor.getLines()) {
+      for (const { segment } of graphemes.segment(line)) width = Math.max(width, host.visibleWidth(segment));
+    }
+    return width;
+  };
+  const renderEditor = (editor: AskEditor, width: number) => {
+    const lines = editor.render(width);
+    editorLayoutWidth = width - 1;
+    return lines;
+  };
+  const canRead = (data: string) => assistantText !== undefined && !KEYBINDINGS.some(id => kb.matches(data, id));
+  const read = () => {
+    reading = true;
+    messageOffset = 0;
+    messageMoves.length = 0;
+  };
   const applyQuestionMoves = () => {
     if (questionWin === undefined) return;
     if (questionWin > 0) {
@@ -157,9 +235,19 @@ function askComponent(question: string, list: string[], assistantText: string | 
   };
   return {
     capturesViewportInput: true,
+    get focused() { return focused; },
+    set focused(value: boolean) {
+      if (value === focused) return;
+      focused = value;
+      updateFocus();
+      invalidate();
+      tui.requestRender();
+    },
     render(width: number): string[] {
+      panelWidth = width;
       const rows = tui.terminal.rows;
       if (cachedLines && cachedWidth === width && cachedRows === rows) return cachedLines;
+      if (cachedLines) editor?.invalidate();
       const limit = rows > 0 ? Math.min(Math.max(1, rows - 2), Math.max(Math.floor(2 * rows / 3), list.length + 2)) : 0;
       const hint = limit >= 2;
       const out: string[] = [];
@@ -177,8 +265,35 @@ function askComponent(question: string, list: string[], assistantText: string | 
           messageMoves.length = 0;
           if (title) out.push(theme.fg('accent', theme.bold(fit('Последнее сообщение агента', width))));
           out.push(...lines.slice(messageOffset, messageOffset + messageWin).map(line => fit(line, width)));
-          if (hint) out.push(dim(fit('↑↓ PgUp/PgDn · Esc к списку', width)));
+          if (hint) {
+            const back = editing ? 'Esc к полю' : 'Esc к списку';
+            const full = `↑↓ PgUp/PgDn · ${back}`;
+            out.push(dim(fit(cellWidth(full) <= width ? full : `↑↓ · ${back}`, width)));
+          }
         }
+        cachedWidth = width;
+        cachedRows = rows;
+        cachedLines = out;
+        return cachedLines;
+      }
+      if (editing && editor) {
+        if (limit > 0 && width > minEditorLayoutWidth(editor)) {
+          const title = limit >= 3;
+          const editorLines = renderEditor(editor, width);
+          const space = limit - Number(title) - Number(hint);
+          const cursorLine = editorLines.findIndex(line => line.includes(host.CURSOR_MARKER));
+          const start = Math.min(Math.max(0, editorLines.length - space), Math.max(0, cursorLine - Math.floor(space / 2)));
+          const questionSpace = space - editorLines.length;
+          if (questionSpace > 0) out.push(...wrapQuestion(question, width).slice(0, questionSpace).map(line => fit(line, width)));
+          if (title) out.push(theme.fg('accent', theme.bold(fit(OWN_ANSWER, width))));
+          out.push(...editorLines.slice(start, start + space));
+          if (hint) {
+            const full = 'Esc к списку · Alt+M агент';
+            const editorHint = canRead('\x1bm') && canRead('\x1b[109;3u')
+              ? (cellWidth(full) <= width ? full : 'Esc · Alt+M агент') : 'Esc к списку';
+            out.push(dim(fit(editorHint, width)));
+          }
+        } else if (limit > 0 && width > 0) out.push(dim('…'));
         cachedWidth = width;
         cachedRows = rows;
         cachedLines = out;
@@ -241,19 +356,47 @@ function askComponent(question: string, list: string[], assistantText: string | 
         else if (kb.matches(data, 'tui.select.pageUp')) messageMoves.push('pageUp');
         else if (kb.matches(data, 'tui.select.pageDown')) messageMoves.push('pageDown');
         else return;
+      } else if (editing && editor) {
+        if (host.matchesKey(data, 'escape')) editing = false;
+        else if (host.matchesKey(data, 'alt+m') && canRead(data)) read();
+        else {
+          const layoutWidth = Math.max(panelWidth === undefined ? editorLayoutWidth : panelWidth - 1, minEditorLayoutWidth(editor));
+          if (editorLayoutWidth !== layoutWidth) renderEditor(editor, layoutWidth + 1);
+          editor.handleInput(data);
+        }
       } else if (kb.matches(data, 'tui.select.up')) cursor = (cursor - 1 + list.length) % list.length;
       else if (kb.matches(data, 'tui.select.down')) cursor = (cursor + 1) % list.length;
       else if (kb.matches(data, 'tui.editor.cursorLeft') || kb.matches(data, 'tui.select.pageUp')) questionMoves.push(-1);
       else if (kb.matches(data, 'tui.editor.cursorRight') || kb.matches(data, 'tui.select.pageDown')) questionMoves.push(1);
-      else if (kb.matches(data, 'tui.select.confirm')) { done(list[cursor]); return; }
+      else if (kb.matches(data, 'tui.select.confirm')) {
+        if (cursor !== list.length - 1) { done(cursor); return; }
+        if (!editor) {
+          editor = new host.Editor(tui, {
+            borderColor: s => theme.fg('accent', s),
+            selectList: {
+              selectedPrefix: t => theme.fg('accent', t),
+              selectedText: t => theme.fg('accent', t),
+              description: t => theme.fg('muted', t),
+              scrollInfo: t => theme.fg('dim', t),
+              noMatch: t => theme.fg('warning', t),
+            },
+          });
+          editor.onSubmit = value => {
+            const typed = value.trim();
+            if (editing && !reading && typed) done({ typed });
+          };
+        }
+        applyQuestionMoves();
+        questionWin = undefined;
+        editing = true;
+      }
       else if (kb.matches(data, 'tui.select.cancel')) { done(undefined); return; }
       else if (assistantText !== undefined && kb.matches(data, 'tui.input.tab')) {
         applyQuestionMoves();
         questionWin = undefined;
-        reading = true;
-        messageOffset = 0;
-        messageMoves.length = 0;
+        read();
       } else return;
+      updateFocus();
       invalidate();
       tui.requestRender();
     },
@@ -268,7 +411,7 @@ export function registerAsk(pi: { registerTool(tool: AskTool): void; events?: As
   pi.registerTool({
     name: 'mypi_ask',
     label: 'mypi ask',
-    description: 'Ask the engineer one question and wait for the answer. options: 2–4 short labels, the recommended one first; the tool marks it «(рекомендую)» and adds «Не понимаю вопрос — поясни» and «Своё слово» for a typed answer. Write question as short paragraphs separated by a blank line: the facts first, then one line of reasoning per option; the engineer may read it on a phone-sized screen. Returns {"answer","custom"}; {"answer":null,"explain":true} when the engineer does not understand the question — not an answer and not a cancel: record nothing and call mypi_ask again for the same decision with the same options, the question rewritten in plain words: the context, each term explained, what each option leads to for the engineer, and the recommendation; {"answer":null,"cancelled":true} when the engineer cancels — then stop; record no answer to it. Only when the project turns the question check on (questionCheckThreshold below 1 in flow.json), a noise question may return without asking: {answer, custom:false, decidedBy:"question-check", reason} — proceed with that answer and list it as «решено без вас» or «принято без вас» (docs/PIPELINE.md); the re-ask after explain is always shown.',
+    description: 'Ask the engineer one question and wait for the answer. options: 2–4 short labels, the recommended one first; the tool marks it «(рекомендую)» and adds «Не понимаю вопрос — поясни» and «Свой ответ» for a typed answer. Write question as short paragraphs separated by a blank line: the facts first, then one line of reasoning per option; the engineer may read it on a phone-sized screen. Returns {"answer","custom"}; {"answer":null,"explain":true} when the engineer does not understand the question — not an answer and not a cancel: record nothing and call mypi_ask again for the same decision with the same options, the question rewritten in plain words: the context, each term explained, what each option leads to for the engineer, and the recommendation; {"answer":null,"cancelled":true} when the engineer cancels — then stop; record no answer to it. Only when the project turns the question check on (questionCheckThreshold below 1 in flow.json), a noise question may return without asking: {answer, custom:false, decidedBy:"question-check", reason} — proceed with that answer and list it as «решено без вас» or «принято без вас» (docs/PIPELINE.md); the re-ask after explain is always shown.',
     parameters: {
       type: 'object',
       properties: {
@@ -294,17 +437,33 @@ export function registerAsk(pi: { registerTool(tool: AskTool): void; events?: As
       const blocked = (data: { active: true; label: string } | { active: false }) => pi.events?.emit('herdr:blocked', data);
       blocked({ active: true, label: 'mypi_ask' });
       try {
-        const list = [params.options[0] + ' (рекомендую)', ...params.options.slice(1), EXPLAIN, OWN_WORD];
+        const list = [params.options[0] + ' (рекомендую)', ...params.options.slice(1), EXPLAIN, OWN_ANSWER];
         const cancelled = done({ answer: null, cancelled: true });
-        const choose = async (): Promise<string | undefined> => {
-          if (ctx.mode !== 'tui' || typeof ctx.ui.custom !== 'function') return ctx.ui.select(params.question, list, { signal });
+        const choose = async (): Promise<AskChoice> => {
+          if (ctx.mode !== 'tui' || typeof ctx.ui.custom !== 'function') {
+            const unique = new Set(list.slice(0, -2).filter(label => list.indexOf(label) === list.lastIndexOf(label)));
+            const reserved = new Set([...unique, EXPLAIN, OWN_ANSWER]);
+            const labels = list.map((label, index) => {
+              if (index >= params.options.length || unique.has(label)) return label;
+              let number = index + 1;
+              let display = `${label} (вариант ${number})`;
+              while (reserved.has(display)) display = `${label} (вариант ${++number})`;
+              reserved.add(display);
+              return display;
+            });
+            const choice = await ctx.ui.select(params.question, labels, { signal });
+            const index = choice === undefined ? -1 : labels.indexOf(choice);
+            return index < 0 ? undefined : index;
+          }
           if (signal.aborted) return undefined;
           let branch: readonly unknown[];
           try { branch = ctx.sessionManager?.getBranch?.() ?? []; } catch { branch = []; }
           const assistantText = lastAssistantText(branch, toolCallId);
-          return ctx.ui.custom<string | undefined>((tui, theme, kb, finish) => {
+          const host = ctx.askEditorHost ?? await loadEditorHost();
+          if (signal.aborted) return undefined;
+          return ctx.ui.custom<AskChoice>((tui, theme, kb, finish) => {
             let finished = false;
-            const close = (value: string | undefined) => {
+            const close = (value: AskChoice) => {
               if (finished) return;
               finished = true;
               signal.removeEventListener('abort', abort);
@@ -312,18 +471,18 @@ export function registerAsk(pi: { registerTool(tool: AskTool): void; events?: As
             };
             const abort = () => close(undefined);
             signal.addEventListener('abort', abort, { once: true });
-            return askComponent(params.question, list, assistantText, tui, theme, kb, close);
+            return askComponent(params.question, list, assistantText, tui, theme, kb, host, close);
           }, { blocked: { kind: 'question', message: 'mypi_ask' } });
         };
         const choice = await choose();
         if (choice === undefined) return cancelled;
-        const index = list.indexOf(choice);
+        const index = typeof choice === 'number' ? choice : list.length - 1;
         if (index === list.length - 2) {
           explained = true;
           return done({ answer: null, explain: true });
         }
         if (index === list.length - 1) {
-          const typed = (await ctx.ui.input(OWN_WORD + ':', undefined, { signal }))?.trim();
+          const typed = typeof choice === 'object' ? choice.typed : (await ctx.ui.input(OWN_ANSWER + ':', undefined, { signal }))?.trim();
           if (!typed) return cancelled;
           await onAnswer?.({ question: params.question, options: params.options, answer: typed }).catch(() => undefined);
           return done({ answer: typed, custom: true });

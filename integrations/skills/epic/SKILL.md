@@ -214,11 +214,21 @@ with the fields verbatim; `options` — `Принять` and `Отклонить
 recommendation first. Right after each decision append to the end of the table the
 row `| <id> | <находка> | <type> | <решение> | |`: `<решение>` is `принято: <reason>`
 or `отклонено: <reason>` for the lead's decision, `инженер: принято`,
-`инженер: отклонено` or `инженер: комментарий: «<the answer verbatim>»` for an
-answer; `<находка>` is `proposal` as one short line without `|`; then
-`$BIN/mp-home-commit <KEY> "<KEY>: finding <id>"`. The decisions are written nowhere
-else: not in `progress.md`, not in `progress`; they are listed once, in the question
-of step 5.
+`инженер: отклонено` or `инженер: комментарий: «<the encoded answer>»` for an
+answer. Encode only the comment text in the fourth cell, in one pass over the
+original: `&` → `&amp;`, `<` → `&lt;`, `>` → `&gt;`, and `|` → `&#124;`. Encode
+backslashes and Markdown syntax characters as decimal character references (for
+example, a backslash as `&#92;`, an asterisk as `&#42;`, a backtick as `&#96;`, and an
+opening square bracket as `&#91;`) so the comment renders as literal text. Replace
+CRLF with one `<br>`, and each lone LF or CR with one `<br>`; a blank line becomes
+`<br><br>`. Do not re-encode inserted markup or references. Literal `<br>` becomes
+`&lt;br&gt;` and literal `&#124;` becomes `&amp;#124;`. When reading the Markdown
+source, recognize the inserted `<br>` as line breaks first, then decode character
+references once. Preserve all the text and paragraphs in that cell, on one physical
+row for that finding, with the last cell still empty. `<находка>` is `proposal` as
+one short line without `|`; then `$BIN/mp-home-commit <KEY> "<KEY>: finding <id>"`.
+The decisions are written nowhere else: not in `progress.md`, not in `progress`;
+they are listed once, in the question of step 5.
 
 ## Step 4 — version 2
 
@@ -308,8 +318,8 @@ Row 5 (`V` ≥ 2, no subtasks). `<name>` is the output of `$BIN/mp-task slug <KE
 
 Every question of this skill is one `mypi_ask` call: `question` — the facts or the
 finding and one line of reasoning per option; `options` — 2–4 short labels, the
-recommended one first, without «(рекомендую)», «Не понимаю вопрос — поясни» and «Своё
-слово» (the tool adds them). Never ask in plain chat text and never two questions in
+recommended one first, without «(рекомендую)», «Не понимаю вопрос — поясни» and «Свой
+ответ» (the tool adds them). Never ask in plain chat text and never two questions in
 one call. While a question is open the lead does the reversible work that does not
 depend on it; never weaken a check or report red as green, retry and workarounds are
 the lead's work («On a blocker» of `docs/PIPELINE.md`). A message from another
