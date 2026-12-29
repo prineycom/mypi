@@ -39,16 +39,19 @@ Read when: starting, configuring or diagnosing Claude Code or Pi in this checkou
   command, which runs the Pi-only epic skill as /skill:epic, and the /grill command,
   which runs the shared grill skill as /skill:grill. It registers the tool
   `mypi_ask` (direct, run sequentially): `question` and 2–4 `options`, the recommended
-  one first; in the TUI it shows its own full-terminal screen (an overlay): the question
-  keeps its line breaks and paragraphs, wraps by words to the screen width and scrolls
-  with ←/→ and PgUp/PgDn when it does not fit; the options and the hint stay visible at
-  the bottom, the first option marked «(рекомендую)», then «Не понимаю вопрос — поясни»,
-  and «Своё слово» last, which opens a text input; outside the TUI it shows a select with
-  the same options; it returns `{"answer","custom"}`, `{"answer":null,"explain":true}` for
-  «Не понимаю вопрос — поясни» (the agent asks the same decision again in plain words with
-  the same options), `{"answer":null,"cancelled":true}` when Escape closes the select or
-  the input (or the input is empty), and an error result without asking when the session has no
-  interactive UI. While a question is open (the select or overlay and the «Своё слово»
+  one first; in the TUI a temporary panel takes the editor's place below the conversation.
+  Under the «Вопрос» heading, the question preserves paragraphs and line breaks, wraps
+  to the available width and scrolls with ←/→ or PgUp/PgDn when it does not fit. The list
+  and keyboard hint stay visible while the question scrolls if there is room. In very short
+  terminals the panel drops spacing and the heading first; if not all options fit, ↑/↓
+  move through the list and keep the selected option in view, even when nothing else fits.
+  The first option is marked «(рекомендую)», followed by the other choices, «Не понимаю
+  вопрос — поясни», and «Своё слово» last, which opens a text input. Outside the TUI it uses
+  a select with the same options. It returns `{"answer","custom"}`, `{"answer":null,"explain":true}`
+  for «Не понимаю вопрос — поясни» (the agent asks the same decision again in plain words with
+  the same options), `{"answer":null,"cancelled":true}` when Escape closes the panel, select
+  or text input (or the input is empty), and an error result without asking when the session
+  has no interactive UI. While a question is open (the select or panel and the «Своё слово»
   input) the tool emits `herdr:blocked` `{active:true,label:"mypi_ask"}` on the Pi
   extension event bus (`pi.events`) and `{active:false}` when the question ends, however
   it ends; Herdr's Pi extension shows the tab as blocked meanwhile. Without a UI nothing
@@ -58,10 +61,10 @@ Read when: starting, configuring or diagnosing Claude Code or Pi in this checkou
   вопрос — поясни» and a cancel record nothing. Before showing a question, in a session
   with a key, the tool runs `mypi ask check --agent pi --native-id <id> --call <tool call
   id> --question … --options <JSON> [--file <session>]` (20 s); on `{"ask":false,…}` it
-  returns `{"answer","custom":false,"decidedBy":"question-check","reason"}` without the
-  overlay, `herdr:blocked` or `journal add` (the CLI journaled it); a failure asks as
-  usual. The call stays, but unless the project sets `questionCheckThreshold` below 1
-  the check answers `{"ask":true}` at once and Jev is not called. The call right after
+  returns `{"answer","custom":false,"decidedBy":"question-check","reason"}` without showing
+  the question, emitting `herdr:blocked` or running `journal add` (the CLI journaled it);
+  a failure asks as usual. Unless the project sets `questionCheckThreshold` below 1, the
+  check answers `{"ask":true}` at once and Jev is not called. The call right after
   «Не понимаю вопрос — поясни» skips the check, so the re-ask is always shown. On interactive input that starts with `/`
   or equals «принято» the delivering `session prompt` call gets `--command <text>`, which
   journals a `command`.

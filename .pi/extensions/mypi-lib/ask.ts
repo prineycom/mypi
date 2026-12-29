@@ -18,7 +18,7 @@ export interface AskContext {
     select(title: string, options: string[], opts?: { signal?: AbortSignal }): Promise<string | undefined>;
     input(title: string, placeholder?: string, opts?: { signal?: AbortSignal }): Promise<string | undefined>;
     custom?<T>(factory: (tui: AskTui, theme: AskTheme, keybindings: AskKeybindings, done: (value: T) => void) => AskComponent,
-      options?: { overlay?: boolean; overlayOptions?: { width?: string; maxHeight?: string; anchor?: string }; blocked?: { kind: 'question'; message: string } }): Promise<T>;
+      options?: { blocked?: { kind: 'question'; message: string } }): Promise<T>;
   };
 }
 
@@ -114,7 +114,7 @@ function fit(text: string, width: number): string {
 }
 
 function askComponent(question: string, list: string[], tui: AskTui, theme: AskTheme, kb: AskKeybindings, done: (value: string | undefined) => void): AskComponent {
-  let cursor = 0, offset = 0, win = 1;
+  let cursor = 0, offset = 0, win = 0, lastOffset = 0;
   let cachedWidth: number | undefined, cachedRows: number | undefined, cachedLines: string[] | undefined;
   const invalidate = () => { cachedWidth = undefined; cachedRows = undefined; cachedLines = undefined; };
   const dim = (text: string) => theme.fg('dim', text);
@@ -123,41 +123,54 @@ function askComponent(question: string, list: string[], tui: AskTui, theme: AskT
     render(width: number): string[] {
       const rows = tui.terminal.rows;
       if (cachedLines && cachedWidth === width && cachedRows === rows) return cachedLines;
-      const lines = wrapQuestion(question, width);
-      const framed = rows > 10;
-      const avail = rows - list.length - 1 - (framed ? 2 : 0);
-      const body: string[] = [];
-      if (lines.length <= avail) {
-        offset = 0;
-        win = Math.max(1, lines.length);
-        body.push(...lines.map(line => fit(line, width)));
-      } else {
-        win = avail >= 3 ? avail - 2 : Math.max(1, avail - 1);
-        offset = Math.min(Math.max(0, offset), lines.length - win);
-        const below = lines.length - offset - win;
-        const shown = lines.slice(offset, offset + win).map(line => fit(line, width));
-        if (avail >= 3) body.push(dim(fit(offset ? `↑ ещё ${offset} строк` : '', width)), ...shown,
-          dim(fit(below ? `↓ ещё ${below} строк` : '— конец вопроса —', width)));
-        else body.push(...shown, dim(fit(`↑${offset} ↓${below}`, width)));
+      const limit = rows > 0 ? Math.min(Math.max(1, rows - 2), Math.max(Math.floor(2 * rows / 3), list.length + 2)) : 0;
+      const optionRows = Math.min(list.length, Math.max(1, limit - 2));
+      const hint = limit >= 2;
+      const textRows = limit - optionRows - Number(hint);
+      const out: string[] = [];
+      let arrows = '';
+      win = 0;
+      if (textRows > 0) {
+        let lines = wrapQuestion(question, width);
+        const title = textRows >= 2;
+        const space = textRows - Number(title);
+        if (space <= 2 && lines.length > space) {
+          const readable = lines.filter(line => line.trim() !== '');
+          if (readable.length > 0) lines = readable;
+        }
+        const footer = lines.length > space && space >= 2;
+        win = Math.min(space - Number(footer), lines.length);
+        lastOffset = lines.length - win;
+        offset = Math.min(offset, lastOffset);
+        const below = lastOffset - offset;
+        if (title) out.push(theme.fg('accent', theme.bold(fit(offset ? `Вопрос · ↑ ещё ${offset} строк` : 'Вопрос', width))));
+        out.push(...lines.slice(offset, offset + win).map(line => fit(line, width)));
+        if (footer) out.push(dim(fit(below ? `↓ ещё ${below} строк` : '— конец вопроса —', width)));
+        else {
+          arrows = (offset && !title ? '↑' : '') + (below ? '↓' : '');
+          if (lines.length < space) out.push('');
+        }
       }
-      const options = list.map((option, index) => index === cursor ? theme.fg('accent', fit('› ' + option, width)) : fit('  ' + option, width));
-      const out = [
-        ...(framed ? [dim('─'.repeat(Math.max(0, width)))] : []),
-        ...body,
-        ...(framed ? [''] : []),
-        ...options,
-        dim(fit('↑↓ выбор · ←→ текст · Enter · Esc', width)),
-      ];
+      if (limit > 0) {
+        const start = Math.min(list.length - optionRows, Math.max(0, cursor - Math.floor((optionRows - 1) / 2)));
+        for (let index = start; index < start + optionRows; index++) {
+          const selected = index === cursor;
+          const label = clean(list[index]!).replaceAll('\n', ' ');
+          const line = fit((selected ? '› ' : '  ') + label, width);
+          out.push(selected ? theme.fg('accent', width === 1 ? '›' : line) : line);
+        }
+      }
+      if (hint) out.push(dim(fit('↑↓ выбор · ←→ текст · Enter · Esc' + (arrows ? ` · ${arrows}` : ''), width)));
       cachedWidth = width;
       cachedRows = rows;
-      cachedLines = out.length > rows ? out.slice(out.length - Math.max(0, rows)) : out;
+      cachedLines = out;
       return cachedLines;
     },
     handleInput(data: string): void {
       if (kb.matches(data, 'tui.select.up')) cursor = (cursor - 1 + list.length) % list.length;
       else if (kb.matches(data, 'tui.select.down')) cursor = (cursor + 1) % list.length;
       else if (kb.matches(data, 'tui.editor.cursorLeft') || kb.matches(data, 'tui.select.pageUp')) offset = Math.max(0, offset - win);
-      else if (kb.matches(data, 'tui.editor.cursorRight') || kb.matches(data, 'tui.select.pageDown')) offset += win;
+      else if (kb.matches(data, 'tui.editor.cursorRight') || kb.matches(data, 'tui.select.pageDown')) offset = Math.min(lastOffset, offset + win);
       else if (kb.matches(data, 'tui.select.confirm')) { done(list[cursor]); return; }
       else if (kb.matches(data, 'tui.select.cancel')) { done(undefined); return; }
       else return;
@@ -217,7 +230,7 @@ export function registerAsk(pi: { registerTool(tool: AskTool): void; events?: As
             const abort = () => close(undefined);
             signal.addEventListener('abort', abort, { once: true });
             return askComponent(params.question, list, tui, theme, kb, close);
-          }, { overlay: true, overlayOptions: { width: '100%', maxHeight: '100%', anchor: 'bottom-center' }, blocked: { kind: 'question', message: 'mypi_ask' } });
+          }, { blocked: { kind: 'question', message: 'mypi_ask' } });
         };
         const choice = await choose();
         if (choice === undefined) return cancelled;
