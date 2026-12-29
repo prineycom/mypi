@@ -67,7 +67,8 @@ export function cellWidth(text: string): number {
 }
 
 function clean(text: string): string {
-  return text.replace(/\x1b\[[0-9;?]*[ -\/]*[@-~]|\x1b\][^\x07\x1b]*(\x07|\x1b\\)|\x1b./g, '').replace(/\t/g, '  ').replace(/[\x00-\x09\x0b-\x1f\x7f]/g, '');
+  return text.replace(/(?:\x1b\[|\x9b)[0-?]*[ -\/]*[@-~]|(?:\x1b\]|\x9d)[^\x07\x1b\x9c]*(?:\x07|\x1b\\|\x9c)|\x1b./g, '')
+    .replace(/\t/g, '  ').replace(/[\x00-\x09\x0b-\x1f\x7f-\x9f]/g, '');
 }
 
 function lastAssistantText(branch: readonly unknown[], toolCallId: string): string | undefined {
@@ -135,6 +136,7 @@ function fit(text: string, width: number): string {
 function askComponent(question: string, list: string[], assistantText: string | undefined, tui: AskTui, theme: AskTheme, kb: AskKeybindings,
   done: (value: string | undefined) => void): AskComponent {
   let cursor = 0, offset = 0, win = 0, lastOffset = 0;
+  let reading = false, messageOffset = 0, messageWin = 0, messageLastOffset = 0;
   let cachedWidth: number | undefined, cachedRows: number | undefined, cachedLines: string[] | undefined;
   const invalidate = () => { cachedWidth = undefined; cachedRows = undefined; cachedLines = undefined; };
   const dim = (text: string) => theme.fg('dim', text);
@@ -144,10 +146,26 @@ function askComponent(question: string, list: string[], assistantText: string | 
       const rows = tui.terminal.rows;
       if (cachedLines && cachedWidth === width && cachedRows === rows) return cachedLines;
       const limit = rows > 0 ? Math.min(Math.max(1, rows - 2), Math.max(Math.floor(2 * rows / 3), list.length + 2)) : 0;
-      const optionRows = Math.min(list.length, Math.max(1, limit - 2));
       const hint = limit >= 2;
-      const textRows = limit - optionRows - Number(hint);
       const out: string[] = [];
+      if (reading && assistantText !== undefined) {
+        const title = limit >= 3;
+        messageWin = limit - Number(title) - Number(hint);
+        if (messageWin > 0) {
+          const lines = wrapQuestion(assistantText, width);
+          messageLastOffset = Math.max(0, lines.length - messageWin);
+          messageOffset = Math.min(messageOffset, messageLastOffset);
+          if (title) out.push(theme.fg('accent', theme.bold(fit('Последнее сообщение агента', width))));
+          out.push(...lines.slice(messageOffset, messageOffset + messageWin).map(line => fit(line, width)));
+          if (hint) out.push(dim(fit('↑↓ PgUp/PgDn · Esc к списку', width)));
+        }
+        cachedWidth = width;
+        cachedRows = rows;
+        cachedLines = out;
+        return cachedLines;
+      }
+      const optionRows = Math.min(list.length, Math.max(1, limit - 2));
+      const textRows = limit - optionRows - Number(hint);
       let arrows = '';
       win = 0;
       if (textRows > 0) {
@@ -194,12 +212,20 @@ function askComponent(question: string, list: string[], assistantText: string | 
       return cachedLines;
     },
     handleInput(data: string): void {
-      if (kb.matches(data, 'tui.select.up')) cursor = (cursor - 1 + list.length) % list.length;
+      if (reading) {
+        if (kb.matches(data, 'tui.select.cancel')) reading = false;
+        else if (kb.matches(data, 'tui.select.up')) messageOffset = Math.max(0, messageOffset - 1);
+        else if (kb.matches(data, 'tui.select.down')) messageOffset = Math.min(messageLastOffset, messageOffset + 1);
+        else if (kb.matches(data, 'tui.select.pageUp')) messageOffset = Math.max(0, messageOffset - messageWin);
+        else if (kb.matches(data, 'tui.select.pageDown')) messageOffset = Math.min(messageLastOffset, messageOffset + messageWin);
+        else return;
+      } else if (kb.matches(data, 'tui.select.up')) cursor = (cursor - 1 + list.length) % list.length;
       else if (kb.matches(data, 'tui.select.down')) cursor = (cursor + 1) % list.length;
       else if (kb.matches(data, 'tui.editor.cursorLeft') || kb.matches(data, 'tui.select.pageUp')) offset = Math.max(0, offset - win);
       else if (kb.matches(data, 'tui.editor.cursorRight') || kb.matches(data, 'tui.select.pageDown')) offset = Math.min(lastOffset, offset + win);
       else if (kb.matches(data, 'tui.select.confirm')) { done(list[cursor]); return; }
       else if (kb.matches(data, 'tui.select.cancel')) { done(undefined); return; }
+      else if (assistantText !== undefined && kb.matches(data, 'tui.input.tab')) { reading = true; messageOffset = 0; }
       else return;
       invalidate();
       tui.requestRender();
