@@ -141,15 +141,15 @@ function urlTarget(raw: string): string | undefined {
 }
 
 function bareUrl(raw: string, prefix: string): string {
+  let suffix = raw.length;
+  while (suffix && ')]},.!?;:'.includes(raw[suffix - 1]!)) suffix--;
   const quote = prefix.at(-1);
-  const quoted = quote === '“' ? '”' : quote === '‘' ? '’' : quote === '<' ? '>' : quote;
-  if (quoted && `"'”’>`.includes(quoted)) {
+  const quoted = quote === '“' ? '”' : quote === '‘' ? '’' : quote === '«' ? '»' : quote === '<' ? '>' : quote;
+  if (quoted && `"'”’»>`.includes(quoted)) {
     const close = raw.lastIndexOf(quoted);
-    if (close >= 0 && /^[).\]},!;:]*$/.test(raw.slice(close + 1))) return raw.slice(0, close);
+    if (close >= 0 && close + 1 >= suffix) return raw.slice(0, close);
   }
   let round = 0, square = 0;
-  let suffix = raw.length;
-  while (suffix && ')]},.!;:'.includes(raw[suffix - 1]!)) suffix--;
   for (let i = 0; i < raw.length; i++) {
     if (raw[i] === '(') round++;
     else if (raw[i] === '[') square++;
@@ -191,7 +191,8 @@ function questionParts(question: string): QuestionPart[] {
     const text = clean(raw);
     if (text) parts.push({ text });
   };
-  const starts = /(?<=^|[^\S\x00-\x09\x0b-\x1f\x7f-\x9f])([\t({<"'“‘]*)([a-z][a-z\d+.-]*:)|\[/giu;
+  const scheme = /[a-z\x00-\x08\x0b-\x1f\x7f-\x9f][a-z\d+.\x00-\x09\x0b-\x1f\x7f-\x9f-]*:/iy;
+  const starts = new RegExp(String.raw`(?<=^|[^\S\x00-\x09\x0b-\x1f\x7f-\x9f])([\t({<"'“‘«]*)${scheme.source}|\[`, 'giu');
   const wordEnd = /[^\S\x00-\x09\x0b-\x1f\x7f-\x9f]/gu;
   const markdownOpen = /[\x00-\x09\x0b-\x1f\x7f-\x9f]*\(/y;
   const endOfWord = (start: number) => {
@@ -223,7 +224,8 @@ function questionParts(question: string): QuestionPart[] {
           continue;
         }
       }
-      if (!/^https?:\/\//i.test(source.slice(start, start + 8))) continue;
+      scheme.lastIndex = start;
+      if (!scheme.test(source)) continue;
     }
     const end = endOfWord(starts.lastIndex);
     starts.lastIndex = end;
