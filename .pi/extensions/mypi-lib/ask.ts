@@ -24,7 +24,7 @@ interface AskEditorHost {
     borderColor(text: string): string;
     selectList: Record<'selectedPrefix' | 'selectedText' | 'description' | 'scrollInfo' | 'noMatch', (text: string) => string>;
   }) => AskEditor;
-  matchesKey(data: string, key: 'escape' | 'alt+m' | 'space'): boolean;
+  matchesKey(data: string, key: 'escape' | 'alt+m' | 'space' | 'enter'): boolean;
   visibleWidth(text: string): number;
   CURSOR_MARKER: string;
 }
@@ -381,7 +381,7 @@ function askComponent(question: string, list: string[], multiSelect: boolean, as
       else if (kb.matches(data, 'tui.select.down')) cursor = (cursor + 1) % list.length;
       else if (kb.matches(data, 'tui.editor.cursorLeft') || kb.matches(data, 'tui.select.pageUp')) questionMoves.push(-1);
       else if (kb.matches(data, 'tui.editor.cursorRight') || kb.matches(data, 'tui.select.pageDown')) questionMoves.push(1);
-      else if (kb.matches(data, 'tui.select.confirm')) {
+      else if (kb.matches(data, 'tui.select.confirm') || (multiSelect && host.matchesKey(data, 'enter') && kb.matches(' ', 'tui.select.confirm'))) {
         if (multiSelect && cursor < list.length - 2) {
           if (marked.size) done({ indices: [...marked].sort((a, b) => a - b) });
           return;
