@@ -2,7 +2,7 @@ export interface AskParams { question: string; options: string[] }
 
 export type EditDraft = (draft: string, signal: AbortSignal) => Promise<string | undefined>;
 
-export interface AskTui { terminal: { rows: number; columns: number }; requestRender(): void }
+export interface AskTui { terminal: { rows: number; columns: number }; stop(): void; start(): void; requestRender(force?: boolean): void }
 
 export interface AskTheme { fg(color: string, text: string): string; bold(text: string): string }
 
@@ -208,27 +208,47 @@ function askComponent(question: string, list: string[], assistantText: string | 
   let questionWin: number | undefined, questionLastOffset = 0;
   let reading = false, messageOffset = 0;
   let editing = false, focused = false, editor: AskEditor | undefined;
-  let busy = false;
+  let busy = false, finished = false, editorFailed = false;
   let editorLayoutWidth = 80, panelWidth: number | undefined;
   const questionMoves: (-1 | 1)[] = [];
   const messageMoves: (-1 | 1 | 'pageUp' | 'pageDown')[] = [];
   let cachedWidth: number | undefined, cachedRows: number | undefined, cachedLines: string[] | undefined;
   const invalidate = () => { cachedWidth = undefined; cachedRows = undefined; cachedLines = undefined; editor?.invalidate(); };
   const dim = (text: string) => theme.fg('dim', text);
-  const updateFocus = () => { if (editor) editor.focused = focused && editing && !reading; };
+  const updateFocus = () => { if (editor) editor.focused = focused && editing && !reading && !busy && !finished && !signal.aborted; };
+  const close = (value: AskChoice) => {
+    if (finished) return;
+    finished = true;
+    signal.removeEventListener('abort', abort);
+    done(value);
+  };
+  const abort = () => { if (!busy) close(undefined); };
   const editExternally = async (field: AskEditor, edit: EditDraft) => {
-    if (typeof field.getExpandedText !== 'function' || typeof field.setText !== 'function') return;
     busy = true;
+    let stopped = false;
     try {
-      const draft = field.getExpandedText();
+      updateFocus();
+      const draft = field.getExpandedText!();
+      if (signal.aborted) return;
+      stopped = true;
+      tui.stop();
+      if (signal.aborted) return;
       const text = await edit(draft, signal);
-      if (!signal.aborted && text !== undefined && normalizeDraft(text) !== normalizeDraft(draft)) field.setText(text);
+      if (!finished && !signal.aborted && editing && !reading && editor === field
+        && text !== undefined && normalizeDraft(text) !== normalizeDraft(draft)) field.setText!(text);
+    } catch {
+      editorFailed = !signal.aborted;
     } finally {
+      try { if (stopped) tui.start(); } catch { editorFailed = !signal.aborted; }
       busy = false;
-      if (!signal.aborted) {
-        updateFocus();
-        invalidate();
-        tui.requestRender();
+      try {
+        if (!finished && !signal.aborted) {
+          updateFocus();
+          invalidate();
+        }
+        tui.requestRender(stopped);
+      } finally {
+        if (signal.aborted) close(undefined);
       }
     }
   };
@@ -258,6 +278,8 @@ function askComponent(question: string, list: string[], assistantText: string | 
     }
     questionMoves.length = 0;
   };
+  if (signal.aborted) abort();
+  else signal.addEventListener('abort', abort, { once: true });
   return {
     capturesViewportInput: true,
     get focused() { return focused; },
@@ -316,7 +338,7 @@ function askComponent(question: string, list: string[], assistantText: string | 
             const full = 'Esc к списку · Alt+M агент';
             const editorHint = canRead('\x1bm') && canRead('\x1b[109;3u')
               ? (cellWidth(full) <= width ? full : 'Esc · Alt+M агент') : 'Esc к списку';
-            out.push(dim(fit(editorHint, width)));
+            out.push(dim(fit(editorFailed ? 'Сбой редактора · текст не изменён' : editorHint, width)));
           }
         } else if (limit > 0 && width > 0) out.push(dim('…'));
         cachedWidth = width;
@@ -374,7 +396,7 @@ function askComponent(question: string, list: string[], assistantText: string | 
       return cachedLines;
     },
     handleInput(data: string): void {
-      if (signal.aborted || busy) return;
+      if (finished || signal.aborted || busy) return;
       if (reading) {
         if (kb.matches(data, 'tui.select.cancel')) { reading = false; messageMoves.length = 0; }
         else if (kb.matches(data, 'tui.select.up')) messageMoves.push(-1);
@@ -383,10 +405,14 @@ function askComponent(question: string, list: string[], assistantText: string | 
         else if (kb.matches(data, 'tui.select.pageDown')) messageMoves.push('pageDown');
         else return;
       } else if (editing && editor) {
+        editorFailed = false;
         if (host.matchesKey(data, 'escape')) editing = false;
         else if (host.matchesKey(data, 'alt+m') && canRead(data)) read();
         else if (editDraft && kb.matches(data, 'app.editor.external')) {
-          void editExternally(editor, editDraft).catch(() => undefined);
+          if (typeof editor.getExpandedText === 'function' && typeof editor.setText === 'function'
+            && typeof tui.stop === 'function' && typeof tui.start === 'function' && typeof tui.requestRender === 'function') {
+            void editExternally(editor, editDraft).catch(() => undefined);
+          }
           return;
         } else {
           const layoutWidth = Math.max(panelWidth === undefined ? editorLayoutWidth : panelWidth - 1, minEditorLayoutWidth(editor));
@@ -398,7 +424,7 @@ function askComponent(question: string, list: string[], assistantText: string | 
       else if (kb.matches(data, 'tui.editor.cursorLeft') || kb.matches(data, 'tui.select.pageUp')) questionMoves.push(-1);
       else if (kb.matches(data, 'tui.editor.cursorRight') || kb.matches(data, 'tui.select.pageDown')) questionMoves.push(1);
       else if (kb.matches(data, 'tui.select.confirm')) {
-        if (cursor !== list.length - 1) { done(cursor); return; }
+        if (cursor !== list.length - 1) { close(cursor); return; }
         if (!editor) {
           editor = new host.Editor(tui, {
             borderColor: s => theme.fg('accent', s),
@@ -412,14 +438,14 @@ function askComponent(question: string, list: string[], assistantText: string | 
           });
           editor.onSubmit = value => {
             const typed = value.trim();
-            if (!signal.aborted && !busy && editing && !reading && typed) done({ typed });
+            if (!finished && !signal.aborted && !busy && editing && !reading && typed) close({ typed });
           };
         }
         applyQuestionMoves();
         questionWin = undefined;
         editing = true;
       }
-      else if (kb.matches(data, 'tui.select.cancel')) { done(undefined); return; }
+      else if (kb.matches(data, 'tui.select.cancel')) { close(undefined); return; }
       else if (assistantText !== undefined && kb.matches(data, 'tui.input.tab')) {
         applyQuestionMoves();
         questionWin = undefined;
@@ -491,18 +517,9 @@ export function registerAsk(pi: { registerTool(tool: AskTool): void; events?: As
           const assistantText = lastAssistantText(branch, toolCallId);
           const host = ctx.askEditorHost ?? await loadEditorHost();
           if (signal.aborted) return undefined;
-          return ctx.ui.custom<AskChoice>((tui, theme, kb, finish) => {
-            let finished = false;
-            const close = (value: AskChoice) => {
-              if (finished) return;
-              finished = true;
-              signal.removeEventListener('abort', abort);
-              finish(value);
-            };
-            const abort = () => close(undefined);
-            signal.addEventListener('abort', abort, { once: true });
-            return askComponent(params.question, list, assistantText, tui, theme, kb, host, close, signal, editDraft);
-          }, { blocked: { kind: 'question', message: 'mypi_ask' } });
+          return ctx.ui.custom<AskChoice>((tui, theme, kb, finish) =>
+            askComponent(params.question, list, assistantText, tui, theme, kb, host, finish, signal, editDraft),
+          { blocked: { kind: 'question', message: 'mypi_ask' } });
         };
         const choice = await choose();
         if (choice === undefined) return cancelled;
