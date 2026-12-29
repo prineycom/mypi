@@ -63,29 +63,46 @@ Read when: starting, configuring or diagnosing Claude Code or Pi in this checkou
   submit). Pasting paragraphs does not submit them. Submission trims outer whitespace
   and keeps internal line breaks; blank input leaves the editor open. Escape from the
   editor returns to the list without answering; Escape from the list cancels the question.
-  Outside the panel the tool uses a select and a separate input for «Свой ответ». When
-  labels collide, only the display of the conflicting ordinary options is qualified with
-  ` (вариант N)`; the result uses the original option text. Cancelling either dialog or
-  submitting blank text in that separate input cancels the question.
-  It returns `{"answer","custom"}`, `{"answer":null,"explain":true}` for «Не понимаю вопрос — поясни»
-  (the agent asks the same decision again in plain words with the same options),
-  `{"answer":null,"cancelled":true}` when the question is cancelled, and an error result
-  without asking when the session has no interactive UI. While a question is open (the
-  panel or the select and «Свой ответ» input) the tool emits `herdr:blocked`
-  `{active:true,label:"mypi_ask"}` on the Pi extension event bus (`pi.events`) and
-  `{active:false}` when the question ends, however it ends; Herdr's Pi extension shows the
-  tab as blocked meanwhile. Without a UI nothing is emitted. After an answer (an option
-  or «Свой ответ»), in a session with a key, the
-  extension runs `mypi journal add --kind decision --data <{by: engineer, question,
-  options, chosen, session}> -s <the key's scope>` and ignores its failure; «Не понимаю
-  вопрос — поясни» and a cancel record nothing. Before showing a question, in a session
-  with a key, the tool runs `mypi ask check --agent pi --native-id <id> --call <tool call
-  id> --question … --options <JSON> [--file <session>]` (20 s); on `{"ask":false,…}` it
-  returns `{"answer","custom":false,"decidedBy":"question-check","reason"}` without showing
-  the question, emitting `herdr:blocked` or running `journal add` (the CLI journaled it);
-  a failure asks as usual. Unless the project sets `questionCheckThreshold` below 1, the
-  check answers `{"ask":true}` at once and Jev is not called. The call right after
-  «Не понимаю вопрос — поясни» skips the check, so the re-ask is always shown. On interactive input that starts with `/`
+  Omit `multiSelect` or pass `false` for single choice: Enter on an ordinary option
+  submits it. Outside the panel, single choice uses a select and a separate input for
+  «Свой ответ». When labels collide, only the display of the conflicting ordinary
+  options is qualified with ` (вариант N)`; the result uses the original option text.
+  Cancelling either dialog or submitting blank text in that separate input cancels the
+  question.
+  Use `multiSelect: true` only for compatible options in the Pi TUI, not for approvals.
+  Nothing is marked initially, including the recommendation. The `›` shows the current
+  row; Space toggles its `[ ]` / `[x]` mark on ordinary options only. Enter on an ordinary
+  row submits the nonempty set in option order, without adding the current row or merging
+  duplicate labels. An empty set leaves the question open. Reading, resizing and returning
+  from the draft keep the marks; Space in the draft types a space. The two action rows
+  have no marks: «Не понимаю вопрос — поясни» requests an explanation, and a submitted
+  «Свой ответ» replaces the whole set with the typed answer.
+  It returns `{answers,custom:false}` for manually marked options and `{answer,custom}`
+  for a single or typed answer. «Не понимаю вопрос — поясни» returns
+  `{"answer":null,"explain":true}`; the agent rephrases just the question in plain words,
+  keeping the original options, order and `multiSelect` setting. Cancelling returns
+  `{"answer":null,"cancelled":true}`. Without a UI the tool returns an error with
+  `{"answer":null,"error":"no-ui"}` before the question check. If an explicit multi-select
+  still needs an answer after the check but the Pi TUI panel is unavailable, the error is
+  `{"answer":null,"error":"multi-select-unsupported"}` before any dialog or waiting signal.
+  While a question is open (the panel or the select and «Свой ответ» input) the tool emits
+  `herdr:blocked` `{active:true,label:"mypi_ask"}` on the Pi extension event bus (`pi.events`)
+  and `{active:false}` when the question ends, however it ends; Herdr's Pi extension shows
+  the tab as blocked meanwhile. For a manual answer in a session with a key, the extension
+  runs one `mypi journal add --kind decision --data <{by: engineer, question, options,
+  chosen, session}> -s <the key's scope>` and ignores its failure. Only a manually marked
+  set stores a JSON array encoded in the `chosen` string; single and typed answers keep
+  their original string format. «Не понимаю вопрос — поясни» and a cancel record nothing.
+  Before showing a question, in a session with a key, the tool runs `mypi ask check --agent
+  pi --native-id <id> --call <tool call id> --question … --options <JSON> [--file <session>]`
+  (20 s). On `{"ask":false,…}` it returns `{answer,custom:false,decidedBy:"question-check",reason}`
+  or `{answers,custom:false,decidedBy:"question-check",reason}` with a one-element array
+  in multi-select mode. It does not show the question, emit `herdr:blocked` or run
+  `journal add`; the check already journaled the original string with its reason.
+  A failed check falls through to the interactive path. Unless the project sets
+  `questionCheckThreshold` below 1, the check answers `{"ask":true}` at once and Jev is
+  not called. The call right after «Не понимаю вопрос — поясни» skips the check and opens
+  a fresh question when the requested UI is available. On interactive input that starts with `/`
   or equals «принято» the delivering `session prompt` call gets `--command <text>`, which
   journals a `command`.
   On `agent_before_settle`, when the session has a file and a registered key and the
