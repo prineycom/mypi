@@ -67,12 +67,16 @@ Read when: starting, configuring or diagnosing Claude Code or Pi in this checkou
   and `EDITOR`, or defaults to `nano`. Use simple space-separated arguments; Pi's
   extension does not run a shell or interpret quoting, pipes, or substitutions.
   Saving changed text updates only the draft and places the cursor at the end. Saving an
-  empty file clears the draft. Leaving without saving keeps the original text and cursor;
-  an editor failure also keeps them and shows a brief warning. Focus returns to the same
-  field, where Alt+M still opens the context when the binding is free. Only an explicit
-  submit in the field sends the answer. Submission trims outer whitespace and keeps
-  internal line breaks; blank input leaves the editor open. Escape from the editor
-  returns to the list without answering; Escape from the list cancels the question.
+  empty file clears the draft. Leaving without saving keeps the original text and cursor.
+  An editor failure or a save containing unsafe terminal controls keeps them and shows a
+  brief warning. If the temporary draft cannot be removed, Pi keeps the original draft
+  and warns in the same field. If the question was cancelled during editing, cleanup
+  failure is reported as an error after terminal restoration, with no answer recorded.
+  While the question is open, focus returns to the same field and Alt+M still opens the
+  context when the binding is free. Only an explicit submit in the field sends the answer.
+  Submission trims outer whitespace and keeps internal line breaks; blank input leaves
+  the editor open. Escape from the editor returns to the list without answering;
+  Escape from the list cancels the question.
   Outside the panel the tool uses a select and a separate input for «Свой ответ». When
   labels collide, only the display of the conflicting ordinary options is qualified with
   ` (вариант N)`; the result uses the original option text. Cancelling either dialog or
