@@ -745,15 +745,21 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
       }
       handleInput(data: string) {
         this.events.push(data);
-        if (data === 'tui.input.submit') { this.onSubmit?.(this.text); return; }
+        if (data === 'tui.input.submit') {
+          const submitted = this.text.trim();
+          this.text = '';
+          this.cursor = 0;
+          this.onSubmit?.(submitted);
+          return;
+        }
         if (data === 'tui.editor.cursorLeft' || (data === altBinding?.key && altBinding.id === 'tui.editor.cursorLeft')) {
           this.cursor = Math.max(0, this.cursor - 1);
           return;
         }
         if (data === 'tui.editor.cursorRight') { this.cursor = Math.min(this.text.length, this.cursor + 1); return; }
-        if (data === 'tui.select.confirm' || data === '\x1bm' || data === '\x03') return;
-        const text = data.startsWith('\x1b[200~') && data.endsWith('\x1b[201~') ? data.slice(6, -6)
-          : data === 'tui.input.newLine' ? '\n' : data === 'tui.input.tab' ? '\t' : data;
+        if (data === 'tui.input.tab' || data === 'tui.select.confirm' || data === '\x1bm' || data === '\x03') return;
+        const text = data.startsWith('\x1b[200~') && data.endsWith('\x1b[201~') ? data.slice(6, -6).replaceAll('\t', '    ')
+          : data === 'tui.input.newLine' ? '\n' : data;
         this.text = this.text.slice(0, this.cursor) + text + this.text.slice(this.cursor);
         this.cursor += text.length;
       }
@@ -1051,14 +1057,16 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
   const startDraft = (panel: ReturnType<typeof open>) => panel.keys('tui.select.up', enter);
   const own = open('Q?');
   startDraft(own);
-  assert.ok(own.render().includes('Свой ответ'));
+  own.seen.component.focused = true;
+  const emptyDraft = own.render();
+  assert.ok(emptyDraft.includes('Свой ответ'));
   assert.equal(own.editors.length, 1);
   assert.deepEqual(own.inputs, []);
   own.keys('  ', 'tui.input.submit');
-  assert.ok(own.render().includes('Свой ответ'));
+  assert.deepEqual(own.render(), emptyDraft);
   assert.equal(own.seen.finishes, 0);
   own.keys('\x1b[200~Первый абзац.\n\nВторой абзац.  \x1b[201~');
-  assert.ok(own.render().includes('  Первый абзац.'));
+  assert.ok(own.render().includes('Первый абзац.'));
   assert.equal(own.seen.finishes, 0);
   own.keys('tui.input.submit');
   assert.deepEqual((await own.result).details, { answer: 'Первый абзац.\n\nВторой абзац.', custom: true });
@@ -1139,7 +1147,7 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
         else {
           startDraft(panel);
           assert.ok(panel.render().includes('Свой ответ'));
-          panel.keys(`\x1b[200~ ${custom} \x1b[201~`, 'tui.input.submit');
+          panel.editors[0]!.onSubmit!(` ${custom} \n  `);
         }
         assert.equal(panel.seen.customs, 1);
         assert.equal(panel.seen.reads, 1);
@@ -1364,7 +1372,7 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
     draft.terminal.rows = rows;
     const frame = draft.render();
     assert.ok(frame.length <= ({ 8: 6, 4: 2, 3: 1, 0: 0, 12: 8 } as Record<number, number>)[rows]!);
-    assert.equal(frame.some(line => line.includes(`7\t${draft.marker}`)), rows > 0);
+    assert.equal(frame.some(line => line.includes(`7${draft.marker}`)), rows > 0);
     assert.equal(draft.render(), frame);
   }
   draft.terminal.columns = 40;
@@ -1381,7 +1389,7 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
     '--options', '["A","B"]'], { cwd: root, timeout: 20000 }];
   assert.deepEqual(pi.calls.slice(beforeDraft), [draftCheck]);
   draft.keys('tui.input.submit');
-  const chosen = 'Сначала\nДобавьте ещё пример.\n\nВторой абзац.\t2 | А\nещё\n3\n4\n5\n6\n7';
+  const chosen = 'Сначала\nДобавьте ещё пример.\n\nВторой абзац.    2 | А\nещё\n3\n4\n5\n6\n7';
   const typed = { answer: chosen, custom: true };
   assert.deepEqual(await draft.result, { details: typed, content: [{ type: 'text', text: JSON.stringify(typed) }] });
   assert.deepEqual(pi.calls.slice(beforeDraft), [draftCheck, ['node', [cli, 'journal', 'add', '--kind', 'decision', '--data',
