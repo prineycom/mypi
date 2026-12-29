@@ -856,6 +856,16 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
   assert.deepEqual(oversized.render(), ['https://example.test/xxxxxxxxxxxxxxxxxxx', ...tail(0), hint + ' · ↓']);
   oversized.keys('tui.select.cancel');
   assert.deepEqual((await oversized.result).details, { answer: null, cancelled: true });
+  const unsafeLabels = open('[x](https://a.test/ https://nested.test/)\n[x]\x1b[0m(https://a.test/)\n[](https://a.test/)\nftp://a.test/[x](https://nested.test/)', 20, 72);
+  assert.deepEqual(unsafeLabels.render(), ['Вопрос', '[x](https://a.test/ https://nested.test/)', '[x](https://a.test/)', '[](https://a.test/)',
+    'ftp://a.test/[x](https://nested.test/)', '', ...tail(0), hint]);
+  unsafeLabels.keys('tui.select.cancel');
+  assert.deepEqual((await unsafeLabels.result).details, { answer: null, cancelled: true });
+  const graphemeLink = open(`[${threeCellGrapheme}](https://example.test/)`, 8, 3);
+  assert.equal(graphemeLink.render()[0], `\x1b]8;;https://example.test/\x07${threeCellGrapheme}\x1b]8;;\x07`);
+  assert.equal(graphemeLink.render(1)[0], '…');
+  graphemeLink.keys('tui.select.cancel');
+  assert.deepEqual((await graphemeLink.result).details, { answer: null, cancelled: true });
   const short = open('Факт один.\n\nФакт два.');
   assert.deepEqual(short.seen.opts, { blocked: { kind: 'question', message: 'mypi_ask' } });
   assert.equal(short.seen.component.capturesViewportInput, true);
@@ -1438,6 +1448,121 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
   const readerHint = '↑↓ PgUp/PgDn · Esc к полю';
   const altM = '\x1bm', csiAltM = '\x1b[109;3u', fieldEscape = '\x1b';
   const pageUp = 'tui.select.pageUp', pageDown = 'tui.select.pageDown';
+  const summaryUrl = 'https://example.test/?v=1#top';
+  const otherUrl = 'https://example.test/a(b)?x=a+b&x=%2F%23#two';
+  const labelUrl = 'https://example.test/draft';
+  const linkedQuestion = [
+    `[Сводка](${summaryUrl}) и [Сводка](${otherUrl})[Сводка](${summaryUrl}) рядом`,
+    `[Длинная подпись 漢 и ещё слово](${labelUrl})`, longUrl,
+    '[битая](https://example.test/ next', '[плохая](https://a.test/?q=\x07end)', '[x](https:///bad.test) рядом', 'Конец',
+  ].join('\n');
+  const span = (target: string, text: string) => `\x1b]8;;${target}\x07${text}\x1b]8;;\x07`;
+  const summaries = `${span(summaryUrl, 'Сводка')} и ${span(otherUrl, 'Сводка')}${span(summaryUrl, 'Сводка')}`;
+  const [urlHead, urlTail] = ['https://example.test/0123456789012345678', '?q=a%2Fb&n=2#tail'];
+  const invalid = ['[битая](https://example.test/ next', '[плохая](https://a.test/?q=end)', '[x](https:///bad.test) рядом', 'Конец'];
+  const question40 = [`${summaries} рядом`, span(labelUrl, 'Длинная подпись 漢 и ещё слово'), span(longUrl, urlHead), span(longUrl, urlTail), ...invalid];
+  const plain40 = ['Сводка и СводкаСводка рядом', 'Длинная подпись 漢 и ещё слово', urlHead, urlTail, ...invalid];
+  const url24 = ['https://example.test/012', '3456789012345678?q=a%2Fb', '&n=2#tail'];
+  const plain24 = ['Сводка и СводкаСводка', 'рядом', 'Длинная подпись 漢 и ещё', 'слово', ...url24,
+    '[битая](https://example.', 'test/ next', '[плохая](https://a.test/', '?q=end)', '[x](https:///bad.test)', 'рядом', 'Конец'];
+  const question24 = [summaries, 'рядом', span(labelUrl, 'Длинная подпись 漢 и ещё'), span(labelUrl, 'слово'),
+    ...url24.map(text => span(longUrl, text)), ...plain24.slice(7)];
+  const linkOptions = ['A', 'https://choice.test/'];
+  const linkTail = (cursor: number) => tail(cursor, [choices[0]!, linkOptions[1]!, ...choices.slice(2)]);
+  const linkBranch = branch(message('assistant', text('https://reader.test/'), call));
+  const linkedCheck = ['node', [cli, 'ask', 'check', '--agent', 'pi', '--native-id', 's1', '--call', 'call-1', '--question', linkedQuestion,
+    '--options', JSON.stringify(linkOptions)], { cwd: root, timeout: 20000 }];
+  const linkDecision = (chosen: string) => ['node', [cli, 'journal', 'add', '--kind', 'decision', '--data',
+    JSON.stringify({ by: 'engineer', question: linkedQuestion, options: linkOptions, chosen, session: 's1' }), '-s', 'task:MP-12'],
+    { cwd: root, timeout: 5000 }];
+  const linksFrom = pi.calls.length;
+  const linkedDraft = open(linkedQuestion, 20, 40, 'tui', [], false, linkOptions, linkBranch);
+  await settled();
+  const linkedWithin = (frame: string[], rows: number, width: number, index: number, raw: string[], plain: string[]) => {
+    assert.deepEqual(frame.slice(index, index + raw.length), raw);
+    const visible = frame.map((line, i) => i >= index && i < index + raw.length
+      ? line.replace(/\x1b\]8;;[^\x07]+\x07([^\x1b]+)\x1b\]8;;\x07/g, '$1') : line);
+    assert.deepEqual(visible.slice(index, index + plain.length), plain);
+    assert.ok(visible.every(line => !line.includes('\x1b')));
+    within(visible, rows, width);
+  };
+  const list40 = linkedDraft.render();
+  linkedWithin(list40, 13, 40, 1, question40.slice(0, 6), plain40.slice(0, 6));
+  assert.deepEqual(list40, ['Вопрос', ...question40.slice(0, 6), '↓ ещё 2 строк', ...linkTail(0), contextHint]);
+  assert.equal(linkedDraft.render(), list40);
+  linkedDraft.seen.component.invalidate();
+  assert.notEqual(linkedDraft.render(), list40);
+  assert.deepEqual(linkedDraft.render(), list40);
+  linkedDraft.keys('tui.select.down', tab);
+  assert.deepEqual(linkedDraft.render(), [messageTitle, 'https://reader.test/', messageHint]);
+  linkedDraft.keys(escape);
+  assert.deepEqual(linkedDraft.render().slice(-5), [...linkTail(1), contextHint]);
+  linkedDraft.terminal.columns = 24;
+  linkedWithin(linkedDraft.render(), 13, 24, 1, question24.slice(0, 6), plain24.slice(0, 6));
+  linkedDraft.terminal.rows = 8;
+  for (const key of [pageDown, pageUp]) {
+    const indices = [...question24.keys()];
+    for (const index of key === pageDown ? indices : indices.reverse()) {
+      const frame = linkedDraft.render();
+      linkedWithin(frame, 6, 24, 0, [question24[index]!], [plain24[index]!]);
+      assert.deepEqual(frame.slice(1, 5), [...linkTail(1).slice(0, 2), '  Не понимаю вопрос — п…', '  Свой ответ']);
+      linkedDraft.keys(key);
+    }
+  }
+  linkedDraft.terminal.rows = 4;
+  assert.deepEqual(linkedDraft.render(), ['› https://choice.test/', '↑↓ ←→ Enter Esc Tab']);
+  linkedDraft.terminal.rows = 20;
+  linkedDraft.terminal.columns = 40;
+  linkedDraft.keys(pageUp, 'tui.select.up');
+  assert.deepEqual(linkedDraft.render(), list40);
+  assert.equal(linkedDraft.render(1)[1], span(summaryUrl, 'С'));
+  assert.deepEqual(linkedDraft.render(0), Array<string>(13).fill(''));
+  assert.deepEqual(linkedDraft.render(), list40);
+  linkedDraft.seen.component.focused = true;
+  startDraft(linkedDraft);
+  const draftUrl = 'https://draft.test/';
+  linkedDraft.keys(draftUrl, 'tui.editor.cursorLeft');
+  const linkedEditor = linkedDraft.editors[0]!;
+  const editorLine = `https://draft.test${linkedDraft.marker}/`;
+  const draftHint = 'Esc к списку · Alt+M агент';
+  assert.deepEqual(linkedDraft.render(), [...question40, 'Свой ответ', editorLine, draftHint]);
+  linkedDraft.keys(altM);
+  assert.equal(linkedEditor.focused, false);
+  linkedDraft.terminal.columns = 24;
+  assert.deepEqual(linkedDraft.render(), [messageTitle.slice(0, 23) + '…', 'https://reader.test/', '↑↓ · Esc к полю']);
+  linkedDraft.keys(escape);
+  assert.deepEqual(linkedDraft.render(), [...question24.slice(0, 10), 'Свой ответ', editorLine, 'Esc · Alt+M агент']);
+  assert.equal(linkedEditor.focused, true);
+  assert.equal(linkedEditor.cursor, draftUrl.length - 1);
+  assert.deepEqual(linkedDraft.editors, [linkedEditor]);
+  linkedDraft.keys(fieldEscape);
+  assert.deepEqual(linkedDraft.render().slice(-5, -1), ['  A (рекомендую)', '  https://choice.test/', '  Не понимаю вопрос — п…', '› Свой ответ']);
+  assert.equal(linkedDraft.seen.finishes, 0);
+  assert.deepEqual(linkedDraft.emits(), [pair[0]]);
+  assert.deepEqual(pi.calls.slice(linksFrom), [linkedCheck]);
+  linkedDraft.keys(enter, 'new', 'tui.input.submit');
+  const linkedTyped = { answer: 'https://draft.testnew/', custom: true };
+  assert.deepEqual(await linkedDraft.result, { details: linkedTyped, content: [{ type: 'text', text: JSON.stringify(linkedTyped) }] });
+  assert.deepEqual(pi.calls.slice(linksFrom), [linkedCheck, linkDecision(linkedTyped.answer)]);
+  assert.equal(linkedDraft.seen.finishes, 1);
+  assert.deepEqual(linkedDraft.emits(), pair);
+
+  for (const action of ['choose', 'cancel', 'abort', 'rpc']) {
+    const before = pi.calls.length;
+    const panel = open(linkedQuestion, 20, 40, action === 'rpc' ? 'rpc' : 'tui', [], false, linkOptions, linkBranch);
+    await settled();
+    if (action === 'rpc') {
+      assert.deepEqual(panel.selects, [[linkedQuestion, [choices[0], linkOptions[1], ...choices.slice(2)], { signal: panel.controller.signal }]]);
+      assert.equal(panel.seen.customs, 0);
+    } else if (action === 'choose') panel.keys('tui.select.down', enter);
+    else if (action === 'cancel') panel.keys(escape);
+    else panel.controller.abort();
+    const details = action === 'choose' ? { answer: linkOptions[1]!, custom: false } : { answer: null, cancelled: true };
+    assert.deepEqual(await panel.result, { details, content: [{ type: 'text', text: JSON.stringify(details) }] });
+    assert.deepEqual(pi.calls.slice(before), action === 'choose' ? [linkedCheck, linkDecision(linkOptions[1]!)] : [linkedCheck]);
+    assert.equal(panel.seen.finishes, Number(action !== 'rpc'));
+    assert.deepEqual(panel.emits(), pair);
+  }
   const beforeDraft = pi.calls.length;
   const draft = open(question, 20, 40, 'tui', [], false, undefined, messageBranch);
   await settled();

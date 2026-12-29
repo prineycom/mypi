@@ -167,6 +167,22 @@ function bareUrl(raw: string, prefix: string): string {
   return raw.slice(0, end);
 }
 
+function closingDelimiters(source: string): Map<number, number> {
+  const ends = new Map<number, number>();
+  const round: number[] = [], square: number[] = [];
+  for (let i = 0; i < source.length; i++) {
+    const char = source[i];
+    if (char === '\n') { round.length = 0; square.length = 0; }
+    else if (char === '(') round.push(i);
+    else if (char === '[') square.push(i);
+    else if (char === ')' || char === ']') {
+      const start = (char === ')' ? round : square).pop();
+      if (start !== undefined) ends.set(start, i);
+    }
+  }
+  return ends;
+}
+
 function questionParts(question: string): QuestionPart[] {
   const source = question.replace(/\r\n/g, '\n').replace(
     /(?:\x1b\]|\x9d)[\s\S]*?(?:\x07|\x1b\\|\x9c|$)|(?:\x1b[P^_X]|[\x90\x98\x9e\x9f])[\s\S]*?(?:\x1b\\|\x9c|$)|(?:\x1b\[|\x9b)[0-?]*[ -\/]*(?:[@-~]|[^\n]*)|\x1b[ -\/]*[0-~]?/g, '\x00');
@@ -175,15 +191,43 @@ function questionParts(question: string): QuestionPart[] {
     const text = clean(raw);
     if (text) parts.push({ text });
   };
-  const starts = /(^|[^\S\x00-\x09\x0b-\x1f\x7f-\x9f])([\t([{<"'“‘]*)(https?:\/\/)/giu;
+  const starts = /(?<=^|[^\S\x00-\x09\x0b-\x1f\x7f-\x9f])([\t({<"'“‘]*)([a-z][a-z\d+.-]*:)|\[/giu;
   const wordEnd = /[^\S\x00-\x09\x0b-\x1f\x7f-\x9f]/gu;
+  const markdownOpen = /[\x00-\x09\x0b-\x1f\x7f-\x9f]*\(/y;
+  const endOfWord = (start: number) => {
+    wordEnd.lastIndex = start;
+    return wordEnd.exec(source)?.index ?? source.length;
+  };
+  let ends: Map<number, number> | undefined;
   let from = 0;
   for (let match; (match = starts.exec(source));) {
-    const start = starts.lastIndex - match[3]!.length;
-    wordEnd.lastIndex = starts.lastIndex;
-    const end = wordEnd.exec(source)?.index ?? source.length;
+    const prefix = match[1] ?? '[';
+    const start = match.index + prefix.length;
+    if (match[0] === '[') {
+      const labelEnd = (ends ??= closingDelimiters(source)).get(match.index);
+      if (labelEnd !== undefined) {
+        markdownOpen.lastIndex = labelEnd + 1;
+        if (markdownOpen.test(source)) {
+          const targetStart = markdownOpen.lastIndex;
+          const targetEnd = ends.get(targetStart - 1);
+          starts.lastIndex = targetEnd === undefined ? endOfWord(targetStart) : targetEnd + 1;
+          const label = source.slice(start, labelEnd);
+          const text = clean(label);
+          const target = targetEnd !== undefined && targetStart === labelEnd + 2 && text.trim() && !/[\[\]]/.test(label)
+            ? urlTarget(source.slice(targetStart, targetEnd)) : undefined;
+          if (target) {
+            addText(source.slice(from, match.index));
+            parts.push({ text, target });
+            from = targetEnd! + 1;
+          }
+          continue;
+        }
+      }
+      if (!/^https?:\/\//i.test(source.slice(start, start + 8))) continue;
+    }
+    const end = endOfWord(starts.lastIndex);
     starts.lastIndex = end;
-    const target = urlTarget(bareUrl(source.slice(start, end), match[2]!));
+    const target = urlTarget(bareUrl(source.slice(start, end), prefix));
     if (!target) continue;
     addText(source.slice(from, start));
     parts.push({ text: target, target });
@@ -412,7 +456,7 @@ function askComponent(question: string, list: string[], assistantText: string | 
           const cursorLine = editorLines.findIndex(line => line.includes(host.CURSOR_MARKER));
           const start = Math.min(Math.max(0, editorLines.length - space), Math.max(0, cursorLine - Math.floor(space / 2)));
           const questionSpace = space - editorLines.length;
-          if (questionSpace > 0) out.push(...wrapQuestion(question, width).slice(0, questionSpace).map(line => fit(line, width)));
+          if (questionSpace > 0) out.push(...renderQuestion(questionLines(width).slice(0, questionSpace), width));
           if (title) out.push(theme.fg('accent', theme.bold(fit(OWN_ANSWER, width))));
           out.push(...editorLines.slice(start, start + space));
           if (hint) {
