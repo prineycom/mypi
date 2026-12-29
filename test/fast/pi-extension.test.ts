@@ -736,6 +736,7 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
       cursor = 0;
       events: string[] = [];
       frames: { width: number; focused: boolean }[] = [];
+      verticalWidths: number[] = [];
       onSubmit?: (value: string) => void;
       constructor() { editors.push(this); }
       invalidate() {}
@@ -762,6 +763,10 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
           return;
         }
         if (data === 'tui.editor.cursorRight') { this.cursor = Math.min(this.text.length, this.cursor + 1); return; }
+        if (data === 'tui.editor.cursorUp') {
+          this.verticalWidths.push(this.frames.at(-1)?.width ?? 81);
+          return;
+        }
         if (data === 'tui.input.tab' || data === 'tui.select.confirm' || data === '\x1bm' || data === '\x03') return;
         const text = data.startsWith('\x1b[200~') && data.endsWith('\x1b[201~') ? data.slice(6, -6).replaceAll('\t', '    ')
           : data === 'tui.input.newLine' ? '\n' : data;
@@ -1137,6 +1142,38 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
   assert.deepEqual((await burstDraft.result).details, { answer: `${threeCellGrapheme}!Z`, custom: true });
   assert.equal(burstDraft.seen.finishes, 1);
   assert.deepEqual(burstDraft.emits(), pair);
+
+  const resizedDraft = open('Q?', 20, 40, 'tui', [], false, undefined, branch(previous));
+  const draftLine = '0123456789'.repeat(3);
+  const up = 'tui.editor.cursorUp';
+  resizedDraft.seen.component.focused = true;
+  startDraft(resizedDraft);
+  resizedDraft.keys(draftLine);
+  resizedDraft.render(40);
+  const resizedEditor = resizedDraft.editors[0]!;
+  assert.deepEqual(resizedEditor.frames, [{ width: 40, focused: true }]);
+  resizedDraft.keys('\x1bm');
+  resizedDraft.terminal.columns = 22;
+  assert.ok(resizedDraft.render(20).at(-1)?.includes('Esc к полю'));
+  resizedDraft.keys(escape, up, up);
+  assert.deepEqual(resizedEditor.verticalWidths, [20, 20]);
+  assert.equal(resizedEditor.frames.length, 2);
+  resizedDraft.keys('\x1bm');
+  resizedDraft.terminal.columns = 42;
+  assert.ok(resizedDraft.render(40).at(-1)?.includes('Esc к полю'));
+  resizedDraft.keys(escape, up);
+  assert.deepEqual(resizedEditor.verticalWidths, [20, 20, 40]);
+  resizedDraft.keys('\x1b');
+  assert.ok(resizedDraft.render(24).includes(tail(3)[3]!));
+  resizedDraft.keys(enter, up);
+  assert.deepEqual(resizedEditor.verticalWidths, [20, 20, 40, 24]);
+  assert.deepEqual(resizedEditor.events, [draftLine, up, up, up, up]);
+  assert.deepEqual(resizedDraft.editors, [resizedEditor]);
+  assert.equal(resizedDraft.seen.finishes, 0);
+  resizedDraft.keys('tui.input.submit');
+  assert.deepEqual((await resizedDraft.result).details, { answer: draftLine, custom: true });
+  assert.equal(resizedDraft.seen.finishes, 1);
+  assert.deepEqual(resizedDraft.emits(), pair);
 
   const abandon = open('Q?');
   startDraft(abandon);

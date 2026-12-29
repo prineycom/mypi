@@ -200,7 +200,7 @@ function askComponent(question: string, list: string[], assistantText: string | 
   let questionWin: number | undefined, questionLastOffset = 0;
   let reading = false, messageOffset = 0;
   let editing = false, focused = false, editor: AskEditor | undefined;
-  let editorLayoutWidth = 80;
+  let editorLayoutWidth = 80, panelWidth: number | undefined;
   const questionMoves: (-1 | 1)[] = [];
   const messageMoves: (-1 | 1 | 'pageUp' | 'pageDown')[] = [];
   let cachedWidth: number | undefined, cachedRows: number | undefined, cachedLines: string[] | undefined;
@@ -244,6 +244,7 @@ function askComponent(question: string, list: string[], assistantText: string | 
       tui.requestRender();
     },
     render(width: number): string[] {
+      panelWidth = width;
       const rows = tui.terminal.rows;
       if (cachedLines && cachedWidth === width && cachedRows === rows) return cachedLines;
       if (cachedLines) editor?.invalidate();
@@ -359,8 +360,8 @@ function askComponent(question: string, list: string[], assistantText: string | 
         if (host.matchesKey(data, 'escape')) editing = false;
         else if (host.matchesKey(data, 'alt+m') && canRead(data)) read();
         else {
-          const minLayoutWidth = minEditorLayoutWidth(editor);
-          if (editorLayoutWidth < minLayoutWidth) renderEditor(editor, minLayoutWidth + 1);
+          const layoutWidth = Math.max(panelWidth === undefined ? editorLayoutWidth : panelWidth - 1, minEditorLayoutWidth(editor));
+          if (editorLayoutWidth !== layoutWidth) renderEditor(editor, layoutWidth + 1);
           editor.handleInput(data);
         }
       } else if (kb.matches(data, 'tui.select.up')) cursor = (cursor - 1 + list.length) % list.length;
