@@ -18,7 +18,7 @@ export interface AskContext {
     select(title: string, options: string[], opts?: { signal?: AbortSignal }): Promise<string | undefined>;
     input(title: string, placeholder?: string, opts?: { signal?: AbortSignal }): Promise<string | undefined>;
     custom?<T>(factory: (tui: AskTui, theme: AskTheme, keybindings: AskKeybindings, done: (value: T) => void) => AskComponent,
-      options?: { overlay?: boolean; overlayOptions?: { width?: string; maxHeight?: string; anchor?: string }; blocked?: { kind: 'question'; message: string } }): Promise<T>;
+      options?: { blocked?: { kind: 'question'; message: string } }): Promise<T>;
   };
 }
 
@@ -217,7 +217,7 @@ export function registerAsk(pi: { registerTool(tool: AskTool): void; events?: As
             const abort = () => close(undefined);
             signal.addEventListener('abort', abort, { once: true });
             return askComponent(params.question, list, tui, theme, kb, close);
-          }, { overlay: true, overlayOptions: { width: '100%', maxHeight: '100%', anchor: 'bottom-center' }, blocked: { kind: 'question', message: 'mypi_ask' } });
+          }, { blocked: { kind: 'question', message: 'mypi_ask' } });
         };
         const choice = await choose();
         if (choice === undefined) return cancelled;

@@ -713,14 +713,17 @@ test('pi extension mypi_ask in the TUI draws its own screen: paragraphs, options
   const tool = pi.tools.get('mypi_ask');
   const open = (question: string, rows = 20, columns = 40, mode = 'tui', answers: (string | undefined)[] = [], preAborted = false) => {
     const inputs: unknown[][] = [], selects: unknown[][] = [];
-    const seen: { opts?: unknown; renders: number; customs: number; component?: any } = { renders: 0, customs: 0 };
+    const seen: { opts?: unknown; renders: number; customs: number; finishes: number; component?: any } = { renders: 0, customs: 0, finishes: 0 };
     const controller = new AbortController();
     const ctx = { hasUI: true, mode, ui: {
       custom(factory: any, opts: unknown) {
         seen.customs++;
         seen.opts = opts;
         const tui = { terminal: { rows, columns }, requestRender() { seen.renders++; } };
-        return new Promise(resolve => { seen.component = factory(tui, { fg: (_color: string, text: string) => text, bold: (text: string) => text }, { matches: (data: string, id: string) => data === id }, resolve); });
+        return new Promise(resolve => {
+          seen.component = factory(tui, { fg: (_color: string, text: string) => text, bold: (text: string) => text },
+            { matches: (data: string, id: string) => data === id }, (value: unknown) => { seen.finishes++; resolve(value); });
+        });
       },
       async input(...args: unknown[]) { inputs.push(args); return answers.shift(); },
       async select(...args: unknown[]) { if (mode === 'tui') throw new Error('select in the TUI'); selects.push(args); return answers.shift(); },
@@ -739,7 +742,7 @@ test('pi extension mypi_ask in the TUI draws its own screen: paragraphs, options
     assert.deepEqual(lines.slice(-5), tail);
   };
   const short = open('Факт один.\n\nФакт два.');
-  assert.deepEqual(short.seen.opts, { overlay: true, overlayOptions: { width: '100%', maxHeight: '100%', anchor: 'bottom-center' }, blocked: { kind: 'question', message: 'mypi_ask' } });
+  assert.deepEqual(short.seen.opts, { blocked: { kind: 'question', message: 'mypi_ask' } });
   assert.equal(short.seen.component.capturesViewportInput, true);
   const shortLines = short.render();
   within(shortLines, 20);
@@ -748,7 +751,9 @@ test('pi extension mypi_ask in the TUI draws its own screen: paragraphs, options
   assert.deepEqual(shortLines.slice(1, -5), ['Факт один.', '', 'Факт два.', '']);
   assert.deepEqual(short.emits(), [pair[0]]);
   short.keys('tui.select.confirm');
+  short.controller.abort();
   assert.deepEqual((await short.result).details, { answer: 'A', custom: false });
+  assert.equal(short.seen.finishes, 1);
   assert.deepEqual(short.emits(), pair);
   const paragraphs = Array.from({ length: 8 }, (_, index) => `Абзац ${index + 1}: факты о задаче и о том, что из них следует для выбора ответа.`);
   const question = [...paragraphs, 'Слово' + 'о'.repeat(45), '\tс табом', '漢字の行 とても長い 漢字の行'].join('\n\n');
@@ -818,7 +823,9 @@ test('pi extension mypi_ask in the TUI draws its own screen: paragraphs, options
   assert.deepEqual(explain.emits(), pair);
   const aborted = open('Q?');
   aborted.controller.abort();
+  aborted.keys('tui.select.confirm');
   assert.deepEqual((await aborted.result).details, { answer: null, cancelled: true });
+  assert.equal(aborted.seen.finishes, 1);
   assert.deepEqual(aborted.emits(), pair);
   const preAborted = open('Q?', 20, 40, 'tui', [], true);
   assert.deepEqual((await preAborted.result).details, { answer: null, cancelled: true });
