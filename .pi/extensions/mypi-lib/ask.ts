@@ -6,7 +6,7 @@ export interface AskTheme { fg(color: string, text: string): string; bold(text: 
 
 export interface AskEvents { emit(channel: string, data: unknown): void }
 
-export interface AskKeybindings { matches(data: string, id: string): boolean }
+export interface AskKeybindings { matches(data: string, id: string): boolean; getKeys(id: string): readonly string[] }
 
 export interface AskComponent { render(width: number): string[]; handleInput?(data: string): void; invalidate(): void; capturesViewportInput?: boolean; focused?: boolean }
 
@@ -24,7 +24,7 @@ interface AskEditorHost {
     borderColor(text: string): string;
     selectList: Record<'selectedPrefix' | 'selectedText' | 'description' | 'scrollInfo' | 'noMatch', (text: string) => string>;
   }) => AskEditor;
-  matchesKey(data: string, key: 'escape' | 'alt+m' | 'space' | 'enter'): boolean;
+  matchesKey(data: string, key: string): boolean;
   visibleWidth(text: string): number;
   CURSOR_MARKER: string;
 }
@@ -198,6 +198,16 @@ const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 function askComponent(question: string, list: string[], multiSelect: boolean, assistantText: string | undefined, tui: AskTui, theme: AskTheme, kb: AskKeybindings,
   host: AskEditorHost, done: (value: AskChoice) => void): AskComponent {
   const marked = new Set<number>();
+  const confirm = 'tui.select.confirm';
+  const confirmKeys = multiSelect ? kb.getKeys(confirm) : [];
+  const listActions = ['tui.select.up', 'tui.select.down', 'tui.editor.cursorLeft', 'tui.select.pageUp',
+    'tui.editor.cursorRight', 'tui.select.pageDown', 'tui.select.cancel', ...(assistantText === undefined ? [] : ['tui.input.tab'])];
+  const claimed = (data: string) => listActions.some(id => kb.matches(data, id));
+  const enterFallback = confirmKeys.length === 1 && host.matchesKey(' ', confirmKeys[0]!) && !claimed('\r');
+  const confirms = (data: string) => (kb.matches(data, confirm) || (enterFallback && host.matchesKey(data, 'enter'))) && !claimed(data);
+  const keyId = (key: string) => host.matchesKey('\x1b', key) ? 'escape' : key.toLowerCase().split('+').sort().join('+');
+  const confirmHint = !multiSelect ? undefined : confirms('\r') ? 'Enter' : confirmKeys.find(key =>
+    !host.matchesKey(' ', key) && !host.matchesKey('\r', key) && !listActions.some(id => kb.getKeys(id).some(other => keyId(other) === keyId(key))));
   let cursor = 0, offset = 0;
   let questionWin: number | undefined, questionLastOffset = 0;
   let reading = false, messageOffset = 0;
@@ -340,11 +350,13 @@ function askComponent(question: string, list: string[], multiSelect: boolean, as
       }
       if (hint) {
         if (multiSelect) {
-          const service = cursor === list.length - 1 ? 'Enter свой ответ' : cursor === list.length - 2 ? 'Enter пояснить' : undefined;
+          const key = confirmHint ? ` ${confirmHint}` : '';
+          const service = cursor === list.length - 1 ? 'свой ответ' : cursor === list.length - 2 ? 'пояснить' : undefined;
+          const action = service ? (key ? `${key} ${service}` : '') : undefined;
           const suffix = (assistantText === undefined ? '' : ' Tab') + (arrows ? ` ${arrows}` : '');
-          const full = `↑↓ ←→ ${service ?? (marked.size ? 'Пробел ± · Enter отправить' : 'Пробел отметить')} Esc${suffix}`;
-          const compact = `↑↓ ←→ ${service ?? (marked.size ? 'Пробел ± Enter' : 'Пробел')} Esc${suffix}`;
-          const keys = `↑↓ ←→ ${service ? 'Enter' : marked.size ? '␣ Enter' : '␣'} Esc${suffix}`;
+          const full = `↑↓ ←→${action ?? (marked.size ? ` Пробел ±${key ? ` ·${key} отправить` : ''}` : ' Пробел отметить')} Esc${suffix}`;
+          const compact = `↑↓ ←→${action ?? (marked.size ? ` Пробел ±${key}` : ' Пробел')} Esc${suffix}`;
+          const keys = `↑↓ ←→${service ? key : ` ␣${marked.size ? key : ''}`} Esc${suffix}`;
           out.push(dim(fit(cellWidth(full) <= width ? full : cellWidth(compact) <= width ? compact : keys, width)));
         } else if (assistantText === undefined) out.push(dim(fit('↑↓ выбор · ←→ текст · Enter · Esc' + (arrows ? ` · ${arrows}` : ''), width)));
         else {
@@ -381,7 +393,7 @@ function askComponent(question: string, list: string[], multiSelect: boolean, as
       else if (kb.matches(data, 'tui.select.down')) cursor = (cursor + 1) % list.length;
       else if (kb.matches(data, 'tui.editor.cursorLeft') || kb.matches(data, 'tui.select.pageUp')) questionMoves.push(-1);
       else if (kb.matches(data, 'tui.editor.cursorRight') || kb.matches(data, 'tui.select.pageDown')) questionMoves.push(1);
-      else if (kb.matches(data, 'tui.select.confirm') || (multiSelect && host.matchesKey(data, 'enter') && kb.matches(' ', 'tui.select.confirm'))) {
+      else if (multiSelect ? confirms(data) : kb.matches(data, confirm)) {
         if (multiSelect && cursor < list.length - 2) {
           if (marked.size) done({ indices: [...marked].sort((a, b) => a - b) });
           return;

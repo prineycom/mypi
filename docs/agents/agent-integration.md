@@ -71,10 +71,12 @@ Read when: starting, configuring or diagnosing Claude Code or Pi in this checkou
   question.
   Use `multiSelect: true` only for compatible options in the Pi TUI, not for approvals.
   Nothing is marked initially, including the recommendation. The `›` shows the current
-  row; Space toggles its `[ ]` / `[x]` mark on ordinary options only. Enter on an ordinary
-  row submits the nonempty set in option order, without adding the current row or merging
-  duplicate labels. An empty set leaves the question open. Reading, resizing and returning
-  from the draft keep the marks; Space in the draft types a space. The two action rows
+  row; Space toggles its `[ ]` / `[x]` mark on ordinary options only. The confirmation
+  key (Enter by default) on an ordinary row submits the nonempty set in option order,
+  without adding the current row or merging duplicate labels. If Space is the only mapped
+  confirmation key, Enter confirms only when no other active list action uses it.
+  An empty set leaves the question open. Reading, resizing and returning from the draft
+  keep the marks; Space in the draft types a space. The two action rows
   have no marks: «Не понимаю вопрос — поясни» requests an explanation, and a submitted
   «Свой ответ» replaces the whole set with the typed answer.
   It returns `{answers,custom:false}` for manually marked options and `{answer,custom}`

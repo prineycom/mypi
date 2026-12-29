@@ -763,7 +763,8 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
   const tool = pi.tools.get('mypi_ask');
   const threeCellGrapheme = 'किः';
   const open = (question: string, rows = 20, columns = 40, mode = 'tui', answers: (string | number | undefined)[] = [], preAborted = false, options = ['A', 'B'],
-    sessionManager?: { getSessionFile(): string | undefined; getBranch?(): readonly unknown[] }, binding?: { id: string; key: string }, multiSelect?: boolean) => {
+    sessionManager?: { getSessionFile(): string | undefined; getBranch?(): readonly unknown[] }, binding?: { id: string; key: string }, multiSelect?: boolean,
+    overrides: Record<string, readonly string[]> = {}) => {
     const inputs: unknown[][] = [], selects: unknown[][] = [];
     const seen: { opts?: unknown; renders: number; customs: number; finishes: number; reads: number; component?: any } =
       { renders: 0, customs: 0, finishes: 0, reads: 0 };
@@ -815,9 +816,24 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
         this.cursor += text.length;
       }
     }
-    const askEditorHost = { Editor, CURSOR_MARKER: marker, visibleWidth: (grapheme: string) => grapheme === threeCellGrapheme ? 3 : cellWidth(grapheme),
-      matchesKey: (data: string, key: string) => key === 'space' ? data === ' ' : key === 'enter' ? data === '\r' || data === '\x1b[13u'
-        : key === 'escape' ? data === '\x1b' : key === 'alt+m' && (data === '\x1bm' || data === '\x1b[109;3u') };
+    const matchesKey = (data: string, key: string) => {
+      switch (key.toLowerCase()) {
+        case 'space': return data === ' ' || data === '\x1b[32u';
+        case 'enter': case 'return': return data === '\r' || data === '\x1b[13u';
+        case 'escape': case 'esc': return data === '\x1b';
+        case 'ctrl+c': return data === '\x03';
+        case 'tab': return data === '\t';
+        case 'alt+m': return data === '\x1bm' || data === '\x1b[109;3u';
+        default: return key.length === 1 && data === key.toLowerCase();
+      }
+    };
+    const defaults: Record<string, readonly string[]> = {
+      'tui.select.confirm': ['enter'], 'tui.select.cancel': ['escape', 'ctrl+c'], 'tui.input.tab': ['tab'],
+      'tui.select.up': ['up'], 'tui.select.down': ['down'], 'tui.select.pageUp': ['pageUp'], 'tui.select.pageDown': ['pageDown'],
+      'tui.editor.cursorLeft': ['left', 'ctrl+b'], 'tui.editor.cursorRight': ['right', 'ctrl+f'],
+    };
+    const getKeys = (id: string) => [...new Set(overrides[id] ?? defaults[id] ?? [])];
+    const askEditorHost = { Editor, CURSOR_MARKER: marker, visibleWidth: (grapheme: string) => grapheme === threeCellGrapheme ? 3 : cellWidth(grapheme), matchesKey };
     const ctx = { hasUI: true, mode, askEditorHost, sessionManager: sessionManager && {
       getSessionFile: () => sessionManager.getSessionFile(),
       getBranch: sessionManager.getBranch && (() => { seen.reads++; return sessionManager.getBranch!(); }),
@@ -828,8 +844,8 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
         const tui = { terminal, requestRender() { seen.renders++; } };
         return new Promise(resolve => {
           seen.component = factory(tui, { fg: (_color: string, text: string) => text, bold: (text: string) => text },
-            { matches: (data: string, id: string) => id === 'tui.select.confirm' && binding?.id === id ? data === binding.key
-              : data === id || (data === binding?.key && id === binding.id) || (data === '\x03' && id === 'tui.select.cancel') },
+            { getKeys, matches: (data: string, id: string) => getKeys(id).some(key => matchesKey(data, key)) ||
+              (overrides[id] === undefined && (data === id || (data === binding?.key && id === binding.id))) },
             (value: unknown) => { seen.finishes++; resolve(value); });
         });
       },
@@ -1329,9 +1345,9 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
   const multiQuestion = 'Что приложить?';
   const attachments = ['Тесты', 'Снимок', 'Лог'];
   const upOption = 'tui.select.up', downOption = 'tui.select.down';
-  const openWithConfirm = (key: string, multiSelect: boolean) =>
-    open('Q?', 20, 40, 'tui', [], false, undefined, branch(previous), { id: enter, key }, multiSelect);
-  const remapped = openWithConfirm(' ', true);
+  const openWithConfirm = (keys: readonly string[], multiSelect: boolean, bindings: Record<string, readonly string[]> = {}) =>
+    open('Q?', 20, 40, 'tui', [], false, undefined, branch(previous), undefined, multiSelect, { ...bindings, [enter]: keys });
+  const remapped = openWithConfirm(['space'], true);
   await settled();
   remapped.keys('\r');
   assert.equal(remapped.seen.finishes, 0);
@@ -1344,7 +1360,7 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
   assert.equal(remapped.seen.finishes, 1, 'physical Enter submits when Space is the only mapped confirmation');
   assert.deepEqual((await remapped.result).details, { answers: ['B'], custom: false });
 
-  const remappedOwn = openWithConfirm(' ', true);
+  const remappedOwn = openWithConfirm(['space'], true);
   await settled();
   remappedOwn.keys(' ', upOption, ' ');
   assert.equal(remappedOwn.editors.length, 0);
@@ -1355,7 +1371,7 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
   assert.equal(remappedOwn.seen.finishes, 1);
   assert.deepEqual((await remappedOwn.result).details, { answer: 'Свой текст', custom: true });
 
-  const remappedExplain = openWithConfirm(' ', true);
+  const remappedExplain = openWithConfirm(['space'], true);
   await settled();
   remappedExplain.keys(' ', upOption, upOption, ' ');
   assert.equal(remappedExplain.seen.finishes, 0);
@@ -1366,7 +1382,7 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
   assert.deepEqual((await remappedExplain.result).details, { answer: null, explain: true });
   assert.deepEqual(pi.calls.slice(beforeExplain), []);
 
-  const remappedSingle = openWithConfirm(' ', false);
+  const remappedSingle = openWithConfirm(['space'], false);
   await settled();
   remappedSingle.keys(downOption, '\r');
   assert.equal(remappedSingle.seen.finishes, 0);
@@ -1374,13 +1390,52 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
   assert.equal(remappedSingle.seen.finishes, 1);
   assert.deepEqual((await remappedSingle.result).details, { answer: 'B', custom: false });
 
-  const otherConfirm = openWithConfirm('y', true);
-  await settled();
-  otherConfirm.keys(' ', '\r');
-  assert.equal(otherConfirm.seen.finishes, 0);
-  otherConfirm.keys('y');
-  assert.equal(otherConfirm.seen.finishes, 1);
-  assert.deepEqual((await otherConfirm.result).details, { answers: ['A'], custom: false });
+  for (const confirm of [['space', 'y'], ['space']]) {
+    const before = pi.calls.length;
+    const cancelKey = confirm.length === 2 ? 'enter' : 'return';
+    const mappedCancel = openWithConfirm(confirm, true, { [escape]: [cancelKey] });
+    await settled();
+    mappedCancel.keys('\x1b[32u');
+    assert.ok(mappedCancel.render().includes('› [x] A (рекомендую)'));
+    mappedCancel.keys('\r');
+    assert.equal(mappedCancel.seen.finishes, 1);
+    const details = { answer: null, cancelled: true };
+    assert.deepEqual(await mappedCancel.result, { details, content: [{ type: 'text', text: JSON.stringify(details) }] });
+    assert.deepEqual(mappedCancel.emits(), pair);
+    assert.deepEqual(pi.calls.slice(before), [multiCheck('Q?', ['A', 'B'])]);
+  }
+
+  for (const confirm of [['y'], ['space', 'y']]) {
+    const otherConfirm = openWithConfirm(confirm, true);
+    await settled();
+    otherConfirm.keys(' ', '\r');
+    assert.equal(otherConfirm.seen.finishes, 0, 'Enter is not implicit when another confirmation key is configured');
+    assert.match(otherConfirm.render().at(-1)!, /Пробел ±.*\by\b/);
+    assert.doesNotMatch(otherConfirm.render().at(-1)!, /Enter/);
+    otherConfirm.keys(upOption);
+    assert.match(otherConfirm.render().at(-1)!, /y свой ответ/);
+    otherConfirm.keys(upOption);
+    assert.match(otherConfirm.render().at(-1)!, /y пояснить/);
+    otherConfirm.keys(downOption, downOption, 'y');
+    assert.equal(otherConfirm.seen.finishes, 1);
+    assert.deepEqual((await otherConfirm.result).details, { answers: ['A'], custom: false });
+  }
+
+  for (const [confirm, bindings] of [[[], {}], [['space'], { [tab]: ['return'] }], [['space'], { [downOption]: ['enter'] }]] as const) {
+    const claimedEnter = openWithConfirm(confirm, true, bindings);
+    await settled();
+    claimedEnter.keys(' ');
+    assert.doesNotMatch(claimedEnter.render().at(-1)!, /Enter/);
+    claimedEnter.keys('\r');
+    assert.equal(claimedEnter.seen.finishes, 0);
+    if (tab in bindings) {
+      assert.ok(claimedEnter.render().includes('Previous explanation.'));
+      claimedEnter.keys(escape);
+    } else if (downOption in bindings) assert.ok(claimedEnter.render().includes('› [ ] B'));
+    claimedEnter.keys(escape);
+    assert.equal(claimedEnter.seen.finishes, 1);
+    assert.deepEqual((await claimedEnter.result).details, { answer: null, cancelled: true });
+  }
 
   const fromMulti = pi.calls.length;
   const multi = open(multiQuestion, 20, 40, 'tui', [], false, attachments, undefined, undefined, true);
