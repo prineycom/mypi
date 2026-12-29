@@ -820,10 +820,15 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
       switch (key.toLowerCase()) {
         case 'space': return data === ' ' || data === '\x1b[32u';
         case 'enter': case 'return': return data === '\r' || data === '\x1b[13u';
-        case 'escape': case 'esc': return data === '\x1b';
+        case 'shift+enter': case 'shift+return': return data === '\x1b[13;2u';
+        case 'escape': case 'esc': return data === '\x1b' || data === '\x1b[27u';
         case 'ctrl+c': return data === '\x03';
         case 'ctrl+m': return data === '\r' || data === '\x1b[109;5u';
-        case 'tab': return data === '\t';
+        case 'tab': return data === '\t' || data === '\x1b[9u';
+        case 'up': return data === '\x1b[A';
+        case 'down': return data === '\x1b[B';
+        case 'right': return data === '\x1b[C';
+        case 'left': return data === '\x1b[D';
         case 'alt+m': return data === '\x1bm' || data === '\x1b[109;3u';
         default: return key.length === 1 && data === key.toLowerCase();
       }
@@ -1396,8 +1401,10 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
     const cancelKey = confirm.length === 2 ? 'enter' : 'return';
     const mappedCancel = openWithConfirm(confirm, true, { [escape]: [cancelKey] });
     await settled();
-    mappedCancel.keys('\x1b[32u');
+    mappedCancel.keys('\x1b[32u', '\x1b');
+    assert.equal(mappedCancel.seen.finishes, 0);
     assert.ok(mappedCancel.render().includes('› [x] A (рекомендую)'));
+    for (const width of [80, 25, 17]) assert.doesNotMatch(mappedCancel.render(width).at(-1)!, /\bEsc\b/);
     mappedCancel.keys('\r');
     assert.equal(mappedCancel.seen.finishes, 1);
     const details = { answer: null, cancelled: true };
@@ -1421,6 +1428,45 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
     assert.equal(otherConfirm.seen.finishes, 1);
     assert.deepEqual((await otherConfirm.result).details, { answers: ['A'], custom: false });
   }
+
+  const beforeEscapeConfirm = pi.calls.length;
+  const escapeConfirm = openWithConfirm(['space', 'escape'], true, { [escape]: ['enter'] });
+  await settled();
+  escapeConfirm.keys(' ');
+  assert.match(escapeConfirm.render(80).at(-1)!, /Escape отправить/);
+  assert.match(escapeConfirm.render(20).at(-1)!, /Escape✓/);
+  escapeConfirm.keys(upOption);
+  assert.match(escapeConfirm.render(80).at(-1)!, /Escape свой ответ/);
+  assert.doesNotMatch(escapeConfirm.render(80).at(-1)!, /\bEsc\b/);
+  escapeConfirm.keys(downOption, '\x1b');
+  assert.equal(escapeConfirm.seen.finishes, 1);
+  assert.deepEqual((await escapeConfirm.result).details, { answers: ['A'], custom: false });
+  assert.deepEqual(escapeConfirm.emits(), pair);
+  assert.deepEqual(pi.calls.slice(beforeEscapeConfirm), [multiCheck('Q?', ['A', 'B']), journal('Q?', ['A', 'B'], '["A"]')]);
+
+  const beforeAlias = pi.calls.length;
+  const aliasCancel = openWithConfirm(['SHIFT+Return', 'y'], true, { [escape]: ['shift+enter'] });
+  await settled();
+  aliasCancel.keys(' ', '\x1b[13;2u');
+  assert.equal(aliasCancel.seen.finishes, 1);
+  assert.deepEqual((await aliasCancel.result).details, { answer: null, cancelled: true });
+  assert.deepEqual(pi.calls.slice(beforeAlias), [multiCheck('Q?', ['A', 'B'])]);
+
+  const aliasConfirm = openWithConfirm(['SHIFT+Return', 'y'], true, { [escape]: ['shift+enter'] });
+  await settled();
+  aliasConfirm.keys(downOption, ' ');
+  assert.match(aliasConfirm.render(80).at(-1)!, /\by отправить/);
+  aliasConfirm.keys('y');
+  assert.equal(aliasConfirm.seen.finishes, 1);
+  assert.deepEqual((await aliasConfirm.result).details, { answers: ['B'], custom: false });
+
+  const shortcutConfirm = openWithConfirm(['tab', 'up', 'left'], true, { [tab]: [], [upOption]: [], 'tui.editor.cursorLeft': [] });
+  await settled();
+  shortcutConfirm.keys(' ');
+  assert.equal(shortcutConfirm.render(80).at(-1), 'Пробел ± · tab отправить Esc');
+  shortcutConfirm.keys('\t');
+  assert.equal(shortcutConfirm.seen.finishes, 1);
+  assert.deepEqual((await shortcutConfirm.result).details, { answers: ['A'], custom: false });
 
   const controlConfirm = openWithConfirm(['ctrl+m'], true);
   await settled();

@@ -200,15 +200,23 @@ function askComponent(question: string, list: string[], multiSelect: boolean, as
   const marked = new Set<number>();
   const confirm = 'tui.select.confirm';
   const confirmKeys = multiSelect ? kb.getKeys(confirm) : [];
-  const listActions = ['tui.select.up', 'tui.select.down', 'tui.editor.cursorLeft', 'tui.select.pageUp',
-    'tui.editor.cursorRight', 'tui.select.pageDown', 'tui.select.cancel', ...(assistantText === undefined ? [] : ['tui.input.tab'])];
+  const listMoves = ['tui.select.up', 'tui.select.down', 'tui.editor.cursorLeft', 'tui.select.pageUp', 'tui.editor.cursorRight', 'tui.select.pageDown'];
+  const cancel = 'tui.select.cancel', tab = 'tui.input.tab';
+  const listActions = [...listMoves, cancel, ...(assistantText === undefined ? [] : [tab])];
   const claimed = (data: string) => listActions.some(id => kb.matches(data, id));
   const kittyEnter = '\x1b[13u';
   const enterFallback = confirmKeys.length === 1 && host.matchesKey(' ', confirmKeys[0]!) && !claimed('\r') && !claimed(kittyEnter);
   const confirms = (data: string) => (kb.matches(data, confirm) || (enterFallback && host.matchesKey(data, 'enter'))) && !claimed(data);
-  const keyId = (key: string) => host.matchesKey('\x1b', key) ? 'escape' : key.toLowerCase().split('+').sort().join('+');
+  const keyId = (key: string) => host.matchesKey('\x1b', key) ? 'escape' : key.toLowerCase().replace(/(^|\+)return$/, '$1enter').split('+').sort().join('+');
   const confirmHint = !multiSelect ? undefined : confirms('\r') && confirms(kittyEnter) ? 'Enter' : confirmKeys.find(key =>
     !host.matchesKey(' ', key) && !host.matchesKey(kittyEnter, key) && !listActions.some(id => kb.getKeys(id).some(other => keyId(other) === keyId(key))));
+  const confirmsWithEscape = confirmHint !== undefined && host.matchesKey('\x1b[27u', confirmHint);
+  const listMove = (data: string) => listMoves.find(id => kb.matches(data, id));
+  const choiceHint = multiSelect && listMove('\x1b[A') === 'tui.select.up' && listMove('\x1b[B') === 'tui.select.down' ? ' ↑↓' : '';
+  const scrollHint = multiSelect && listMove('\x1b[D') === 'tui.editor.cursorLeft' && listMove('\x1b[C') === 'tui.editor.cursorRight' ? ' ←→' : '';
+  const cancelHint = multiSelect && ['\x1b', '\x1b[27u'].every(data => kb.matches(data, cancel) && !listMove(data)) ? ' Esc' : '';
+  const readerHint = multiSelect && assistantText !== undefined && ['\t', '\x1b[9u'].every(data =>
+    kb.matches(data, tab) && !kb.matches(data, cancel) && !listMove(data)) ? ' Tab' : '';
   let cursor = 0, offset = 0;
   let questionWin: number | undefined, questionLastOffset = 0;
   let reading = false, messageOffset = 0;
@@ -351,13 +359,15 @@ function askComponent(question: string, list: string[], multiSelect: boolean, as
       }
       if (hint) {
         if (multiSelect) {
-          const key = confirmHint ? ` ${confirmHint}` : '';
+          const key = confirmsWithEscape ? ' Escape' : confirmHint ? ` ${confirmHint}` : '';
+          const shortKey = confirmsWithEscape ? `${key}✓` : key;
           const service = cursor === list.length - 1 ? 'свой ответ' : cursor === list.length - 2 ? 'пояснить' : undefined;
           const action = service ? (key ? `${key} ${service}` : '') : undefined;
-          const suffix = (assistantText === undefined ? '' : ' Tab') + (arrows ? ` ${arrows}` : '');
-          const full = `↑↓ ←→${action ?? (marked.size ? ` Пробел ±${key ? ` ·${key} отправить` : ''}` : ' Пробел отметить')} Esc${suffix}`;
-          const compact = `↑↓ ←→${action ?? (marked.size ? ` Пробел ±${key}` : ' Пробел')} Esc${suffix}`;
-          const keys = `↑↓ ←→${service ? key : ` ␣${marked.size ? key : ''}`} Esc${suffix}`;
+          const prefix = choiceHint + scrollHint;
+          const suffix = cancelHint + readerHint + (arrows ? ` ${arrows}` : '');
+          const full = `${prefix}${action ?? (marked.size ? ` Пробел ±${key ? ` ·${key} отправить` : ''}` : ' Пробел отметить')}${suffix}`.trimStart();
+          const compact = `${prefix}${action ?? (marked.size ? ` Пробел ±${shortKey}` : ' Пробел')}${suffix}`.trimStart();
+          const keys = `${prefix}${service ? shortKey : ` ␣${marked.size ? shortKey : ''}`}${suffix}`.trimStart();
           out.push(dim(fit(cellWidth(full) <= width ? full : cellWidth(compact) <= width ? compact : keys, width)));
         } else if (assistantText === undefined) out.push(dim(fit('↑↓ выбор · ←→ текст · Enter · Esc' + (arrows ? ` · ${arrows}` : ''), width)));
         else {
