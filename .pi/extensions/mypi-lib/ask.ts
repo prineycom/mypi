@@ -72,6 +72,7 @@ function clean(text: string): string {
 }
 
 function lastAssistantText(branch: readonly unknown[], toolCallId: string): string | undefined {
+  let reachedCurrentCall = false;
   for (let i = branch.length - 1; i >= 0; i--) {
     const entry = branch[i];
     if (!entry || typeof entry !== 'object' || !('type' in entry) || entry.type !== 'message' || !('message' in entry)) continue;
@@ -81,7 +82,10 @@ function lastAssistantText(branch: readonly unknown[], toolCallId: string): stri
     const parts: string[] = [];
     for (const block of message.content as readonly unknown[]) {
       if (!block || typeof block !== 'object' || !('type' in block)) continue;
-      if (block.type === 'toolCall' && 'id' in block && block.id === toolCallId) break;
+      if (!reachedCurrentCall && block.type === 'toolCall' && 'id' in block && block.id === toolCallId) {
+        reachedCurrentCall = true;
+        break;
+      }
       if (block.type === 'text' && 'text' in block && typeof block.text === 'string') parts.push(block.text);
     }
     const text = clean(parts.join('\n'));

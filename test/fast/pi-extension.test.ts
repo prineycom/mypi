@@ -803,6 +803,8 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
     [branch(message('assistant', text('Earlier explanation.'), { ...call, id: 'old-call' }, text('Still earlier.')),
       message('assistant', text(' \x1b[0m\x1b]8;;PRIVATE_URL\x07'), call, text('AFTER_CALL')), toolResult),
     ['Earlier explanation.', 'Still earlier.']],
+    [branch(message('assistant', text('Before the earlier call.'), { ...call, arguments: { question: 'EARLIER_CALL_ARGUMENT' } },
+      text('After the earlier call.')), message('assistant', call), toolResult), ['Before the earlier call.', 'After the earlier call.']],
     [branch(previous), ['Previous explanation.']],
     [branch(user, system, service, toolResult, message('assistant', { type: 'thinking', thinking: 'PRIVATE_THINKING' }, call)), []],
   ] as const) {
