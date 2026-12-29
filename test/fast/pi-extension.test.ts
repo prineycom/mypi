@@ -720,6 +720,7 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
   const pi = stub();
   install(pi.api, root, serve, undefined);
   const tool = pi.tools.get('mypi_ask');
+  const threeCellGrapheme = 'किः';
   const open = (question: string, rows = 20, columns = 40, mode = 'tui', answers: (string | number | undefined)[] = [], preAborted = false, options = ['A', 'B'],
     sessionManager?: { getSessionFile(): string | undefined; getBranch?(): readonly unknown[] }, altBinding?: { id: string; key: string }) => {
     const inputs: unknown[][] = [], selects: unknown[][] = [];
@@ -738,7 +739,9 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
       onSubmit?: (value: string) => void;
       constructor() { editors.push(this); }
       invalidate() {}
+      getLines() { return this.text.split('\n'); }
       render(width: number) {
+        assert.ok(!this.text.includes(threeCellGrapheme) || width >= 4, `editor rendered a three-cell grapheme at width ${width}`);
         this.frames.push({ width, focused: this.focused });
         const text = this.focused ? this.text.slice(0, this.cursor) + marker + this.text.slice(this.cursor) : this.text;
         return text.split('\n');
@@ -753,6 +756,8 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
           return;
         }
         if (data === 'tui.editor.cursorLeft' || (data === altBinding?.key && altBinding.id === 'tui.editor.cursorLeft')) {
+          const previousWidth = this.frames.at(-1)?.width ?? 81;
+          assert.ok(!this.text.includes(threeCellGrapheme) || previousWidth >= 4, `editor moved with stale width ${previousWidth}`);
           this.cursor = Math.max(0, this.cursor - 1);
           return;
         }
@@ -764,8 +769,8 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
         this.cursor += text.length;
       }
     }
-    const askEditorHost = { Editor, CURSOR_MARKER: marker, matchesKey: (data: string, key: string) =>
-      key === 'escape' ? data === '\x1b' : key === 'alt+m' && (data === '\x1bm' || data === '\x1b[109;3u') };
+    const askEditorHost = { Editor, CURSOR_MARKER: marker, visibleWidth: (grapheme: string) => grapheme === threeCellGrapheme ? 3 : cellWidth(grapheme),
+      matchesKey: (data: string, key: string) => key === 'escape' ? data === '\x1b' : key === 'alt+m' && (data === '\x1bm' || data === '\x1b[109;3u') };
     const ctx = { hasUI: true, mode, askEditorHost, sessionManager: sessionManager && {
       getSessionFile: () => sessionManager.getSessionFile(),
       getBranch: sessionManager.getBranch && (() => { seen.reads++; return sessionManager.getBranch!(); }),
@@ -1096,6 +1101,42 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
   assert.deepEqual((await thinDraft.result).details, { answer: '漢注字', custom: true });
   assert.equal(thinDraft.seen.finishes, 1);
   assert.deepEqual(thinDraft.emits(), pair);
+
+  const threeCellDraft = open('Q?', 20, 4);
+  threeCellDraft.seen.component.focused = true;
+  startDraft(threeCellDraft);
+  threeCellDraft.keys(`${threeCellGrapheme}Z`, 'tui.editor.cursorLeft');
+  const fittingFrame = threeCellDraft.render();
+  assert.ok(fittingFrame.includes(`${threeCellGrapheme}${threeCellDraft.marker}Z`));
+  threeCellDraft.terminal.columns = 3;
+  assert.deepEqual(threeCellDraft.render(), ['…']);
+  assert.equal(threeCellDraft.seen.finishes, 0);
+  threeCellDraft.terminal.columns = 4;
+  assert.deepEqual(threeCellDraft.render(), fittingFrame);
+  assert.equal(threeCellDraft.editors.length, 1);
+  threeCellDraft.keys('!', 'tui.input.submit');
+  assert.deepEqual((await threeCellDraft.result).details, { answer: `${threeCellGrapheme}!Z`, custom: true });
+  assert.equal(threeCellDraft.seen.finishes, 1);
+  assert.deepEqual(threeCellDraft.emits(), pair);
+
+  const burstDraft = open('Q?', 20, 3);
+  burstDraft.seen.component.focused = true;
+  startDraft(burstDraft);
+  assert.ok(burstDraft.render().includes(burstDraft.marker));
+  const burstEditor = burstDraft.editors[0]!;
+  assert.deepEqual(burstEditor.frames.at(-1), { width: 3, focused: true });
+  const pasteGrapheme = `\x1b[200~${threeCellGrapheme}Z\x1b[201~`;
+  burstDraft.keys(pasteGrapheme, 'tui.editor.cursorLeft');
+  assert.deepEqual(burstEditor.events, [pasteGrapheme, 'tui.editor.cursorLeft']);
+  assert.deepEqual(burstDraft.render(), ['…']);
+  assert.equal(burstDraft.seen.finishes, 0);
+  burstDraft.terminal.columns = 4;
+  assert.ok(burstDraft.render().includes(`${threeCellGrapheme}${burstDraft.marker}Z`));
+  assert.deepEqual(burstDraft.editors, [burstEditor]);
+  burstDraft.keys('!', 'tui.input.submit');
+  assert.deepEqual((await burstDraft.result).details, { answer: `${threeCellGrapheme}!Z`, custom: true });
+  assert.equal(burstDraft.seen.finishes, 1);
+  assert.deepEqual(burstDraft.emits(), pair);
 
   const abandon = open('Q?');
   startDraft(abandon);

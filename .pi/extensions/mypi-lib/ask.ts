@@ -12,6 +12,7 @@ export interface AskComponent { render(width: number): string[]; handleInput?(da
 
 interface AskEditor {
   focused: boolean;
+  getLines(): string[];
   render(width: number): string[];
   invalidate(): void;
   handleInput(data: string): void;
@@ -24,16 +25,18 @@ interface AskEditorHost {
     selectList: Record<'selectedPrefix' | 'selectedText' | 'description' | 'scrollInfo' | 'noMatch', (text: string) => string>;
   }) => AskEditor;
   matchesKey(data: string, key: 'escape' | 'alt+m'): boolean;
+  visibleWidth(text: string): number;
   CURSOR_MARKER: string;
 }
 
 async function loadEditorHost(): Promise<AskEditorHost> {
   const specifier: string = '@earendil-works/pi-tui';
-  const { Editor, matchesKey, CURSOR_MARKER } = await import(specifier) as Partial<AskEditorHost>;
-  if (typeof Editor !== 'function' || typeof matchesKey !== 'function' || typeof CURSOR_MARKER !== 'string' || !CURSOR_MARKER) {
+  const { Editor, matchesKey, visibleWidth, CURSOR_MARKER } = await import(specifier) as Partial<AskEditorHost>;
+  if (typeof Editor !== 'function' || typeof matchesKey !== 'function' || typeof visibleWidth !== 'function'
+    || typeof CURSOR_MARKER !== 'string' || !CURSOR_MARKER) {
     throw new Error('Pi does not provide the mypi_ask editor');
   }
-  return { Editor, matchesKey, CURSOR_MARKER };
+  return { Editor, matchesKey, visibleWidth, CURSOR_MARKER };
 }
 
 export interface AskContext {
@@ -189,18 +192,33 @@ function fit(text: string, width: number): string {
 
 type AskChoice = number | { typed: string } | undefined;
 
+const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+
 function askComponent(question: string, list: string[], assistantText: string | undefined, tui: AskTui, theme: AskTheme, kb: AskKeybindings,
   host: AskEditorHost, done: (value: AskChoice) => void): AskComponent {
   let cursor = 0, offset = 0;
   let questionWin: number | undefined, questionLastOffset = 0;
   let reading = false, messageOffset = 0;
   let editing = false, focused = false, editor: AskEditor | undefined;
+  let editorLayoutWidth = 80;
   const questionMoves: (-1 | 1)[] = [];
   const messageMoves: (-1 | 1 | 'pageUp' | 'pageDown')[] = [];
   let cachedWidth: number | undefined, cachedRows: number | undefined, cachedLines: string[] | undefined;
   const invalidate = () => { cachedWidth = undefined; cachedRows = undefined; cachedLines = undefined; editor?.invalidate(); };
   const dim = (text: string) => theme.fg('dim', text);
   const updateFocus = () => { if (editor) editor.focused = focused && editing && !reading; };
+  const minEditorLayoutWidth = (editor: AskEditor) => {
+    let width = 1;
+    for (const line of editor.getLines()) {
+      for (const { segment } of graphemes.segment(line)) width = Math.max(width, host.visibleWidth(segment));
+    }
+    return width;
+  };
+  const renderEditor = (editor: AskEditor, width: number) => {
+    const lines = editor.render(width);
+    editorLayoutWidth = width - 1;
+    return lines;
+  };
   const canRead = (data: string) => assistantText !== undefined && !KEYBINDINGS.some(id => kb.matches(data, id));
   const read = () => {
     reading = true;
@@ -258,9 +276,9 @@ function askComponent(question: string, list: string[], assistantText: string | 
         return cachedLines;
       }
       if (editing && editor) {
-        if (limit > 0 && width >= 3) {
+        if (limit > 0 && width > minEditorLayoutWidth(editor)) {
           const title = limit >= 3;
-          const editorLines = editor.render(width);
+          const editorLines = renderEditor(editor, width);
           const space = limit - Number(title) - Number(hint);
           const cursorLine = editorLines.findIndex(line => line.includes(host.CURSOR_MARKER));
           const start = Math.min(Math.max(0, editorLines.length - space), Math.max(0, cursorLine - Math.floor(space / 2)));
@@ -340,7 +358,11 @@ function askComponent(question: string, list: string[], assistantText: string | 
       } else if (editing && editor) {
         if (host.matchesKey(data, 'escape')) editing = false;
         else if (host.matchesKey(data, 'alt+m') && canRead(data)) read();
-        else editor.handleInput(data);
+        else {
+          const minLayoutWidth = minEditorLayoutWidth(editor);
+          if (editorLayoutWidth < minLayoutWidth) renderEditor(editor, minLayoutWidth + 1);
+          editor.handleInput(data);
+        }
       } else if (kb.matches(data, 'tui.select.up')) cursor = (cursor - 1 + list.length) % list.length;
       else if (kb.matches(data, 'tui.select.down')) cursor = (cursor + 1) % list.length;
       else if (kb.matches(data, 'tui.editor.cursorLeft') || kb.matches(data, 'tui.select.pageUp')) questionMoves.push(-1);
