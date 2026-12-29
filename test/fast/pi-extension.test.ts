@@ -1086,10 +1086,34 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
   assert.deepEqual(pi.calls.slice(callsFrom + 1), [['node', [cli, 'journal', 'add', '--kind', 'decision', '--data',
     JSON.stringify({ by: 'engineer', question, options: ['A', 'B'], chosen: 'B', session: 's1' }), '-s', 'task:MP-12'], { cwd: root, timeout: 5000 }]]);
 
+  const numbered = Array.from({ length: 12 }, (_, index) => `Question line ${index + 1}`);
+  const lastLine = open(numbered.join('\n'), 8, 40, 'tui', [], false, undefined, messageBranch);
+  await settled();
+  lastLine.render();
+  lastLine.keys('tui.select.down', ...numbered.slice(1).map(() => 'tui.select.pageDown'));
+  const lastFrame = lastLine.render();
+  assert.deepEqual(lastFrame, ['Question line 12', ...tail(1), contextHint + ' ↑']);
+  lastLine.keys('tui.select.pageDown', tab);
+  lastLine.terminal.rows = 20;
+  assert.deepEqual(lastLine.render(), [messageTitle, ...messageLines.slice(0, 11), messageHint]);
+  lastLine.terminal.rows = 8;
+  lastLine.keys(escape);
+  assert.deepEqual(lastLine.render(), lastFrame);
+  lastLine.keys(tab, escape, 'tui.select.pageUp', tab);
+  assert.deepEqual(lastLine.render(), [messageTitle, ...messageLines.slice(0, 4), messageHint]);
+  lastLine.terminal.rows = 20;
+  lastLine.keys(escape);
+  assert.deepEqual(lastLine.render(), ['Вопрос', ...numbered.slice(0, 6), '↓ ещё 6 строк', ...tail(1), contextHint]);
+  lastLine.keys(escape);
+  assert.deepEqual((await lastLine.result).details, { answer: null, cancelled: true });
+
   const resizeReading = open(question, 20, 40, 'tui', [], false, undefined, messageBranch);
   await settled();
   resizeReading.render();
   resizeReading.keys('tui.select.down', 'tui.editor.cursorRight', tab);
+  resizeReading.terminal.rows = 8;
+  assert.deepEqual(resizeReading.render(), [messageTitle, ...messageLines.slice(0, 4), messageHint]);
+  resizeReading.terminal.rows = 20;
   assert.deepEqual(resizeReading.render(), [messageTitle, ...messageLines.slice(0, 11), messageHint]);
   resizeReading.terminal.rows = 12;
   const resizedMessage = resizeReading.render(40);

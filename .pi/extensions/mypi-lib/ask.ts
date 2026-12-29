@@ -140,12 +140,21 @@ function fit(text: string, width: number): string {
 function askComponent(question: string, list: string[], assistantText: string | undefined, tui: AskTui, theme: AskTheme, kb: AskKeybindings,
   done: (value: string | undefined) => void): AskComponent {
   let cursor = 0, offset = 0;
+  let questionWin: number | undefined, questionLastOffset = 0;
   let reading = false, messageOffset = 0;
   const questionMoves: (-1 | 1)[] = [];
   const messageMoves: (-1 | 1 | 'pageUp' | 'pageDown')[] = [];
   let cachedWidth: number | undefined, cachedRows: number | undefined, cachedLines: string[] | undefined;
   const invalidate = () => { cachedWidth = undefined; cachedRows = undefined; cachedLines = undefined; };
   const dim = (text: string) => theme.fg('dim', text);
+  const applyQuestionMoves = () => {
+    if (questionWin === undefined) return;
+    if (questionWin > 0) {
+      offset = Math.min(offset, questionLastOffset);
+      for (const move of questionMoves) offset = Math.max(0, Math.min(questionLastOffset, offset + move * questionWin));
+    }
+    questionMoves.length = 0;
+  };
   return {
     capturesViewportInput: true,
     render(width: number): string[] {
@@ -154,34 +163,6 @@ function askComponent(question: string, list: string[], assistantText: string | 
       const limit = rows > 0 ? Math.min(Math.max(1, rows - 2), Math.max(Math.floor(2 * rows / 3), list.length + 2)) : 0;
       const hint = limit >= 2;
       const out: string[] = [];
-      const optionRows = Math.min(list.length, Math.max(1, limit - 2));
-      const textRows = limit - optionRows - Number(hint);
-      let arrows = '';
-      if (textRows > 0 && (!reading || questionMoves.length > 0)) {
-        let lines = wrapQuestion(question, width);
-        const title = textRows >= 2;
-        const space = textRows - Number(title);
-        if (space <= 2 && lines.length > space) {
-          const readable = lines.filter(line => line.trim() !== '');
-          if (readable.length > 0) lines = readable;
-        }
-        const footer = lines.length > space && space >= 2;
-        const win = Math.min(space - Number(footer), lines.length);
-        const lastOffset = lines.length - win;
-        offset = Math.min(offset, lastOffset);
-        for (const move of questionMoves) offset = Math.max(0, Math.min(lastOffset, offset + move * win));
-        if (!reading) {
-          const below = lastOffset - offset;
-          if (title) out.push(theme.fg('accent', theme.bold(fit(offset ? `Вопрос · ↑ ещё ${offset} строк` : 'Вопрос', width))));
-          out.push(...lines.slice(offset, offset + win).map(line => fit(line, width)));
-          if (footer) out.push(dim(fit(below ? `↓ ещё ${below} строк` : '— конец вопроса —', width)));
-          else {
-            arrows = (offset && !title ? '↑' : '') + (below ? '↓' : '');
-            if (lines.length < space) out.push('');
-          }
-        }
-      }
-      questionMoves.length = 0;
       if (reading && assistantText !== undefined) {
         const title = limit >= 3;
         const messageWin = limit - Number(title) - Number(hint);
@@ -202,6 +183,33 @@ function askComponent(question: string, list: string[], assistantText: string | 
         cachedRows = rows;
         cachedLines = out;
         return cachedLines;
+      }
+      const optionRows = Math.min(list.length, Math.max(1, limit - 2));
+      const textRows = limit - optionRows - Number(hint);
+      let arrows = '';
+      if (textRows > 0) {
+        let lines = wrapQuestion(question, width);
+        const title = textRows >= 2;
+        const space = textRows - Number(title);
+        if (space <= 2 && lines.length > space) {
+          const readable = lines.filter(line => line.trim() !== '');
+          if (readable.length > 0) lines = readable;
+        }
+        const footer = lines.length > space && space >= 2;
+        questionWin = Math.min(space - Number(footer), lines.length);
+        questionLastOffset = lines.length - questionWin;
+        applyQuestionMoves();
+        const below = questionLastOffset - offset;
+        if (title) out.push(theme.fg('accent', theme.bold(fit(offset ? `Вопрос · ↑ ещё ${offset} строк` : 'Вопрос', width))));
+        out.push(...lines.slice(offset, offset + questionWin).map(line => fit(line, width)));
+        if (footer) out.push(dim(fit(below ? `↓ ещё ${below} строк` : '— конец вопроса —', width)));
+        else {
+          arrows = (offset && !title ? '↑' : '') + (below ? '↓' : '');
+          if (lines.length < space) out.push('');
+        }
+      } else {
+        questionWin = 0;
+        applyQuestionMoves();
       }
       if (limit > 0) {
         const start = Math.min(list.length - optionRows, Math.max(0, cursor - Math.floor((optionRows - 1) / 2)));
@@ -240,6 +248,8 @@ function askComponent(question: string, list: string[], assistantText: string | 
       else if (kb.matches(data, 'tui.select.confirm')) { done(list[cursor]); return; }
       else if (kb.matches(data, 'tui.select.cancel')) { done(undefined); return; }
       else if (assistantText !== undefined && kb.matches(data, 'tui.input.tab')) {
+        applyQuestionMoves();
+        questionWin = undefined;
         reading = true;
         messageOffset = 0;
         messageMoves.length = 0;
