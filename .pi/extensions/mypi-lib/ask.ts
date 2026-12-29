@@ -140,29 +140,37 @@ function urlTarget(raw: string): string | undefined {
   } catch { return; }
 }
 
+const urlClosers: Record<string, string> = { '(': ')', '[': ']', '{': '}', '<': '>', '"': '"', "'": "'", '“': '”', '‘': '’', '«': '»' };
+
 function bareUrl(raw: string, prefix: string): string {
-  let suffix = raw.length;
-  while (suffix && ')]},.!?;:'.includes(raw[suffix - 1]!)) suffix--;
-  const quote = prefix.at(-1);
-  const quoted = quote === '“' ? '”' : quote === '‘' ? '’' : quote === '«' ? '»' : quote === '<' ? '>' : quote;
-  if (quoted && `"'”’»>`.includes(quoted)) {
-    const close = raw.lastIndexOf(quoted);
-    if (close >= 0 && close + 1 >= suffix) return raw.slice(0, close);
-  }
+  const unmatched = new Set<number>();
   let round = 0, square = 0;
   for (let i = 0; i < raw.length; i++) {
     if (raw[i] === '(') round++;
     else if (raw[i] === '[') square++;
     else if (raw[i] === ')') {
       if (round) round--;
-      else if (i >= suffix) return raw.slice(0, i);
+      else unmatched.add(i);
     } else if (raw[i] === ']') {
       if (square) square--;
-      else if (i >= suffix) return raw.slice(0, i);
+      else unmatched.add(i);
     }
   }
-  if (/[?#]/.test(raw)) return raw;
   let end = raw.length;
+  for (const char of prefix) {
+    const closer = urlClosers[char];
+    if (!closer) continue;
+    let suffix = end;
+    while (suffix && '.,!?;:'.includes(raw[suffix - 1]!)) suffix--;
+    const close = suffix - 1;
+    if (raw[close] !== closer || ((closer === ')' || closer === ']') && !unmatched.has(close))) break;
+    end = close;
+  }
+  if (end !== raw.length) return raw.slice(0, end);
+  let suffix = end;
+  while (suffix && ')]},.!?;:'.includes(raw[suffix - 1]!)) suffix--;
+  for (const close of unmatched) if (close >= suffix) return raw.slice(0, close);
+  if (/[?#]/.test(raw)) return raw;
   while (end && '.,!'.includes(raw[end - 1]!)) end--;
   return raw.slice(0, end);
 }
@@ -191,8 +199,6 @@ function questionParts(question: string): QuestionPart[] {
     const text = clean(raw);
     if (text) parts.push({ text });
   };
-  const scheme = /[a-z\x00-\x08\x0b-\x1f\x7f-\x9f][a-z\d+.\x00-\x09\x0b-\x1f\x7f-\x9f-]*:/iy;
-  const starts = new RegExp(String.raw`(?<=^|[^\S\x00-\x09\x0b-\x1f\x7f-\x9f])([\t({<"'“‘«]*)${scheme.source}|\[`, 'giu');
   const wordEnd = /[^\S\x00-\x09\x0b-\x1f\x7f-\x9f]/gu;
   const markdownOpen = /[\x00-\x09\x0b-\x1f\x7f-\x9f]*\(/y;
   const endOfWord = (start: number) => {
@@ -200,36 +206,37 @@ function questionParts(question: string): QuestionPart[] {
     return wordEnd.exec(source)?.index ?? source.length;
   };
   let ends: Map<number, number> | undefined;
-  let from = 0;
-  for (let match; (match = starts.exec(source));) {
-    const prefix = match[1] ?? '[';
-    const start = match.index + prefix.length;
-    if (match[0] === '[') {
-      const labelEnd = (ends ??= closingDelimiters(source)).get(match.index);
+  let from = 0, next = 0;
+  while (next < source.length) {
+    const token = next;
+    let start = token;
+    while (source[start] !== '[' && (source[start] === '\t' || urlClosers[source[start] ?? ''])) start++;
+    if (source[start] === '[') {
+      const labelEnd = (ends ??= closingDelimiters(source)).get(start);
       if (labelEnd !== undefined) {
         markdownOpen.lastIndex = labelEnd + 1;
         if (markdownOpen.test(source)) {
           const targetStart = markdownOpen.lastIndex;
           const targetEnd = ends.get(targetStart - 1);
-          starts.lastIndex = targetEnd === undefined ? endOfWord(targetStart) : targetEnd + 1;
-          const label = source.slice(start, labelEnd);
+          next = targetEnd === undefined ? endOfWord(targetStart) : targetEnd + 1;
+          const label = source.slice(start + 1, labelEnd);
           const text = clean(label);
           const target = targetEnd !== undefined && targetStart === labelEnd + 2 && text.trim() && !/[\[\]]/.test(label)
             ? urlTarget(source.slice(targetStart, targetEnd)) : undefined;
           if (target) {
-            addText(source.slice(from, match.index));
+            addText(source.slice(from, start));
             parts.push({ text, target });
             from = targetEnd! + 1;
           }
           continue;
         }
       }
-      scheme.lastIndex = start;
-      if (!scheme.test(source)) continue;
+      while (urlClosers[source[start] ?? '']) start++;
     }
-    const end = endOfWord(starts.lastIndex);
-    starts.lastIndex = end;
-    const target = urlTarget(bareUrl(source.slice(start, end), prefix));
+    const end = endOfWord(start);
+    next = end === start ? end + 1 : end;
+    if (!/^https?:\/\//i.test(source.slice(start, start + 8))) continue;
+    const target = urlTarget(bareUrl(source.slice(start, end), source.slice(token, start)));
     if (!target) continue;
     addText(source.slice(from, start));
     parts.push({ text: target, target });

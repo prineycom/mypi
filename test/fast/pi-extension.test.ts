@@ -856,6 +856,24 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
   assert.deepEqual(unsafe.render().slice(1, -6), cases.flatMap(([, line]) => line!.split('\n')));
   unsafe.keys('tui.select.cancel');
   assert.deepEqual((await unsafe.result).details, { answer: null, cancelled: true });
+  const boundaries = open([
+    'См. «(https://example.test/a)»',
+    '"(https://example.test/a(b)?v=1#top?)"?',
+    '//outer.test/?next=[https://inner.test/] https://valid.test/#end?',
+    'https\x1b://outer.test/?next=[https://inner.test/] https://valid.test/#end?',
+    'path/to/entry?next=[nested](https://inner.test/)',
+    '[https://example.test/]',
+  ].join('\n'), 20, 96);
+  const boundaryFrame = boundaries.render();
+  boundaries.keys('tui.select.cancel');
+  assert.deepEqual((await boundaries.result).details, { answer: null, cancelled: true });
+  assert.deepEqual(boundaryFrame, ['Вопрос',
+    'См. «(\x1b]8;;https://example.test/a\x07https://example.test/a\x1b]8;;\x07)»',
+    '"(\x1b]8;;https://example.test/a(b)?v=1#top?\x07https://example.test/a(b)?v=1#top?\x1b]8;;\x07)"?',
+    '//outer.test/?next=[https://inner.test/] \x1b]8;;https://valid.test/#end?\x07https://valid.test/#end?\x1b]8;;\x07',
+    'https//outer.test/?next=[https://inner.test/] \x1b]8;;https://valid.test/#end?\x07https://valid.test/#end?\x1b]8;;\x07',
+    'path/to/entry?next=[nested](https://inner.test/)',
+    '[\x1b]8;;https://example.test/\x07https://example.test/\x1b]8;;\x07]', '', ...tail(0), hint]);
   const fallback = open(longUrl, 20, 40, 'tui', [], false, undefined, undefined, undefined, false);
   assert.deepEqual(fallback.render(), ['Вопрос', 'https://example.test/0123456789012345678', '?q=a%2Fb&n=2#tail', '', ...tail(0), hint]);
   fallback.keys('tui.select.cancel');
