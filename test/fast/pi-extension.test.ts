@@ -732,7 +732,8 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
   const open = (question: string, rows = 20, columns = 40, mode = 'tui', answers: (string | number | undefined)[] = [], preAborted = false, options = ['A', 'B'],
     sessionManager?: { getSessionFile(): string | undefined; getBranch?(): readonly unknown[] }, altBinding?: { id: string; key?: string }) => {
     const inputs: unknown[][] = [], selects: unknown[][] = [];
-    const seen: { opts?: unknown; renders: number; customs: number; finishes: number; reads: number; lifecycle: string[]; component?: any } =
+    const seen: { opts?: unknown; renders: number; customs: number; finishes: number; reads: number; lifecycle: string[]; component?: any;
+      failOn?: (phase: 'start' | 'full render' | 'finish') => void } =
       { renders: 0, customs: 0, finishes: 0, reads: 0, lifecycle: [] };
     const controller = new AbortController();
     const terminal = { rows, columns };
@@ -798,14 +799,14 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
       custom(factory: any, opts: unknown) {
         seen.customs++;
         seen.opts = opts;
-        const tui = { terminal, stop() { seen.lifecycle.push('stop'); }, start() { seen.lifecycle.push('start'); },
-          requestRender(force?: boolean) { seen.renders++; if (force) seen.lifecycle.push('full render'); } };
+        const tui = { terminal, stop() { seen.lifecycle.push('stop'); }, start() { seen.lifecycle.push('start'); seen.failOn?.('start'); },
+          requestRender(force?: boolean) { seen.renders++; if (force) { seen.lifecycle.push('full render'); seen.failOn?.('full render'); } } };
         return new Promise(resolve => {
           seen.component = factory(tui, { fg: (_color: string, text: string) => text, bold: (text: string) => text },
             { matches: (data: string, id: string) => id === external ? data === (altBinding?.id === external ? altBinding.key : ctrlG)
                 || (altBinding?.id === external && altBinding.key === '\x1bm' && data === '\x1b[109;3u')
               : data === id || (data === altBinding?.key && id === altBinding.id) || (data === ctrlG && id === 'tui.altScreen.searchNext') ||
-              (data === '\x03' && id === 'tui.select.cancel') }, (value: unknown) => { seen.finishes++; resolve(value); });
+              (data === '\x03' && id === 'tui.select.cancel') }, (value: unknown) => { seen.finishes++; seen.failOn?.('finish'); resolve(value); });
         });
       },
       async input(...args: unknown[]) { inputs.push(args); return answers.shift(); },
@@ -1379,6 +1380,38 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
   assert.deepEqual(interrupted.seen.lifecycle, terminalCycle);
   assert.deepEqual(interrupted.emits(), pair);
   assert.deepEqual(askCalls(), [['ask', 'check'], ['journal', 'add'], ['ask', 'check']]);
+
+  for (const [failAt, finishThrows] of [['start', false], ['full render', true]] as const) {
+    const before = pi.calls.length;
+    const panel = open('Q?', 20, 40, 'tui', [], false, undefined, messageBranch);
+    let failure: unknown;
+    void panel.result.catch((error: unknown) => { failure = error; });
+    await settled();
+    panel.seen.component.focused = true;
+    startDraft(panel);
+    panel.keys('Original draft', 'tui.editor.cursorLeft');
+    const field = panel.editors[0]!;
+    const position = field.cursor;
+    panel.seen.failOn = phase => {
+      if (phase === failAt || (finishThrows && phase === 'finish')) throw new Error(field.text);
+    };
+    edit = async () => 'Saved replacement';
+    panel.keys(ctrlG);
+    await settled();
+    assert.equal(field.text, 'Original draft');
+    assert.equal(field.replacements, 0);
+    assert.equal(field.cursor, position);
+    assert.equal(panel.seen.finishes, 1);
+    assert.ok(failure instanceof Error);
+    assert.equal(failure.message, 'mypi_ask could not restore the terminal after external editing');
+    assert.deepEqual(panel.seen.lifecycle, failAt === 'start' ? ['stop', 'start'] : terminalCycle);
+    panel.keys('tui.input.submit', ctrlG, '\x1b');
+    field.onSubmit!('Late answer');
+    panel.controller.abort();
+    assert.equal(panel.seen.finishes, 1);
+    assert.deepEqual(panel.emits(), pair);
+    assert.deepEqual(pi.calls.slice(before).map(call => (call[1] as string[]).slice(1, 3)), [['ask', 'check']]);
+  }
   edit = async () => undefined;
 
   const matching = ['Пример', 'Свой ответ'];

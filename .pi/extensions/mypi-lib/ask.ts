@@ -203,7 +203,7 @@ function normalizeDraft(text: string): string {
 }
 
 function askComponent(question: string, list: string[], assistantText: string | undefined, tui: AskTui, theme: AskTheme, kb: AskKeybindings,
-  host: AskEditorHost, done: (value: AskChoice) => void, signal: AbortSignal, editDraft?: EditDraft): AskComponent {
+  host: AskEditorHost, done: (value: AskChoice, error?: Error) => void, signal: AbortSignal, editDraft?: EditDraft): AskComponent {
   let cursor = 0, offset = 0;
   let questionWin: number | undefined, questionLastOffset = 0;
   let reading = false, messageOffset = 0;
@@ -216,41 +216,40 @@ function askComponent(question: string, list: string[], assistantText: string | 
   const invalidate = () => { cachedWidth = undefined; cachedRows = undefined; cachedLines = undefined; editor?.invalidate(); };
   const dim = (text: string) => theme.fg('dim', text);
   const updateFocus = () => { if (editor) editor.focused = focused && editing && !reading && !busy && !finished && !signal.aborted; };
-  const close = (value: AskChoice) => {
+  const close = (value: AskChoice, error?: Error) => {
     if (finished) return;
     finished = true;
     signal.removeEventListener('abort', abort);
-    done(value);
+    done(value, error);
   };
   const abort = () => { if (!busy) close(undefined); };
   const editExternally = async (field: AskEditor, edit: EditDraft) => {
     busy = true;
-    let stopped = false;
+    updateFocus();
+    let stopped = false, replacement: string | undefined;
     try {
-      updateFocus();
       const draft = field.getExpandedText!();
-      if (signal.aborted) return;
-      stopped = true;
-      tui.stop();
-      if (signal.aborted) return;
-      const text = await edit(draft, signal);
-      if (!finished && !signal.aborted && editing && !reading && editor === field
-        && text !== undefined && normalizeDraft(text) !== normalizeDraft(draft)) field.setText!(text);
+      if (!signal.aborted) {
+        stopped = true;
+        tui.stop();
+        if (!signal.aborted) {
+          const text = await edit(draft, signal);
+          if (text !== undefined && normalizeDraft(text) !== normalizeDraft(draft)) replacement = text;
+        }
+      }
     } catch {
       editorFailed = !signal.aborted;
     } finally {
-      try { if (stopped) tui.start(); } catch { editorFailed = !signal.aborted; }
-      busy = false;
-      try {
-        if (!finished && !signal.aborted) {
-          updateFocus();
-          invalidate();
-        }
-        tui.requestRender(stopped);
-      } finally {
-        if (signal.aborted) close(undefined);
-      }
+      if (stopped) tui.start();
     }
+    busy = false;
+    if (!finished && !signal.aborted) {
+      updateFocus();
+      invalidate();
+    }
+    tui.requestRender(stopped);
+    if (signal.aborted) close(undefined);
+    else if (!finished && editing && !reading && editor === field && replacement !== undefined) field.setText!(replacement);
   };
   const minEditorLayoutWidth = (editor: AskEditor) => {
     let width = 1;
@@ -411,7 +410,8 @@ function askComponent(question: string, list: string[], assistantText: string | 
         else if (editDraft && kb.matches(data, 'app.editor.external')) {
           if (typeof editor.getExpandedText === 'function' && typeof editor.setText === 'function'
             && typeof tui.stop === 'function' && typeof tui.start === 'function' && typeof tui.requestRender === 'function') {
-            void editExternally(editor, editDraft).catch(() => undefined);
+            void editExternally(editor, editDraft).catch(() =>
+              close(undefined, new Error('mypi_ask could not restore the terminal after external editing')));
           }
           return;
         } else {
@@ -517,9 +517,13 @@ export function registerAsk(pi: { registerTool(tool: AskTool): void; events?: As
           const assistantText = lastAssistantText(branch, toolCallId);
           const host = ctx.askEditorHost ?? await loadEditorHost();
           if (signal.aborted) return undefined;
-          return ctx.ui.custom<AskChoice>((tui, theme, kb, finish) =>
-            askComponent(params.question, list, assistantText, tui, theme, kb, host, finish, signal, editDraft),
-          { blocked: { kind: 'question', message: 'mypi_ask' } });
+          return new Promise<AskChoice>((resolve, reject) => {
+            void ctx.ui.custom!<AskChoice>((tui, theme, kb, finish) =>
+              askComponent(params.question, list, assistantText, tui, theme, kb, host, (value, error) => {
+                try { finish(value); } catch { error ??= new Error('mypi_ask could not close the question panel'); }
+                if (error) reject(error);
+              }, signal, editDraft), { blocked: { kind: 'question', message: 'mypi_ask' } }).then(resolve, reject);
+          });
         };
         const choice = await choose();
         if (choice === undefined) return cancelled;
