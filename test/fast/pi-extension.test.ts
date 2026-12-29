@@ -716,7 +716,7 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
   install(pi.api, root, serve, undefined);
   const tool = pi.tools.get('mypi_ask');
   const open = (question: string, rows = 20, columns = 40, mode = 'tui', answers: (string | undefined)[] = [], preAborted = false, options = ['A', 'B'],
-    sessionManager?: { getSessionFile(): string | undefined; getBranch?(): readonly unknown[] }) => {
+    sessionManager?: { getSessionFile(): string | undefined; getBranch?(): readonly unknown[] }, altBinding?: string) => {
     const inputs: unknown[][] = [], selects: unknown[][] = [];
     const seen: { opts?: unknown; renders: number; customs: number; finishes: number; reads: number; component?: any } =
       { renders: 0, customs: 0, finishes: 0, reads: 0 };
@@ -741,12 +741,20 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
       handleInput(data: string) {
         this.events.push(data);
         if (data === 'tui.input.submit') { this.onSubmit?.(this.text); return; }
-        const text = data.startsWith('\x1b[200~') && data.endsWith('\x1b[201~') ? data.slice(6, -6) : data;
+        if (data === 'tui.editor.cursorLeft' || (data === '\x1bm' && altBinding === 'tui.editor.cursorLeft')) {
+          this.cursor = Math.max(0, this.cursor - 1);
+          return;
+        }
+        if (data === 'tui.editor.cursorRight') { this.cursor = Math.min(this.text.length, this.cursor + 1); return; }
+        if (data === 'tui.select.confirm' || data === '\x1bm' || data === '\x03') return;
+        const text = data.startsWith('\x1b[200~') && data.endsWith('\x1b[201~') ? data.slice(6, -6)
+          : data === 'tui.input.newLine' ? '\n' : data === 'tui.input.tab' ? '\t' : data;
         this.text = this.text.slice(0, this.cursor) + text + this.text.slice(this.cursor);
         this.cursor += text.length;
       }
     }
-    const askEditorHost = { Editor, CURSOR_MARKER: marker, matchesKey: (data: string, key: string) => key === 'escape' && data === '\x1b' };
+    const askEditorHost = { Editor, CURSOR_MARKER: marker, matchesKey: (data: string, key: string) =>
+      key === 'escape' ? data === '\x1b' : key === 'alt+m' && (data === '\x1bm' || data === '\x1b[109;3u') };
     const ctx = { hasUI: true, mode, askEditorHost, sessionManager: sessionManager && {
       getSessionFile: () => sessionManager.getSessionFile(),
       getBranch: sessionManager.getBranch && (() => { seen.reads++; return sessionManager.getBranch!(); }),
@@ -757,7 +765,9 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
         const tui = { terminal, requestRender() { seen.renders++; } };
         return new Promise(resolve => {
           seen.component = factory(tui, { fg: (_color: string, text: string) => text, bold: (text: string) => text },
-            { matches: (data: string, id: string) => data === id }, (value: unknown) => { seen.finishes++; resolve(value); });
+            { matches: (data: string, id: string) => data === id ||
+              ((data === '\x1bm' || data === '\x1b[109;3u') && id === altBinding) ||
+              (data === '\x03' && id === 'tui.select.cancel') }, (value: unknown) => { seen.finishes++; resolve(value); });
         });
       },
       async input(...args: unknown[]) { inputs.push(args); return answers.shift(); },
@@ -768,7 +778,7 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
     const result = tool.execute('call-1', { question, options }, controller.signal, undefined, ctx);
     const keys = (...ids: string[]) => { for (const id of ids) seen.component.handleInput(id); };
     const emits = () => pi.emits.slice(from);
-    return { result, inputs, selects, seen, controller, keys, emits, terminal, editors, render: (width = terminal.columns) => seen.component.render(width) as string[] };
+    return { result, inputs, selects, seen, controller, keys, emits, terminal, editors, marker, render: (width = terminal.columns) => seen.component.render(width) as string[] };
   };
   const hint = '↑↓ выбор · ←→ текст · Enter · Esc';
   const contextHint = '↑↓ выбор ←→ текст Enter Esc Tab агент';
@@ -1219,6 +1229,118 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
   assert.equal(resizeReading.seen.customs, 1);
   assert.equal(resizeReading.seen.finishes, 1);
   assert.deepEqual(resizeReading.emits(), pair);
+
+  const readerHint = '↑↓ PgUp/PgDn · Esc к полю';
+  const altM = '\x1bm', csiAltM = '\x1b[109;3u', fieldEscape = '\x1b';
+  const pageUp = 'tui.select.pageUp', pageDown = 'tui.select.pageDown';
+  const beforeDraft = pi.calls.length;
+  const draft = open(question, 20, 40, 'tui', [], false, undefined, messageBranch);
+  await settled();
+  draft.seen.component.focused = true;
+  draft.render();
+  draft.keys(pageDown, 'tui.select.up', enter, csiAltM, pageDown);
+  assert.deepEqual(draft.render(), [...firstReaderPage.slice(0, -1), readerHint]);
+  assert.equal(draft.editors[0]!.focused, false);
+  draft.keys(pageDown, escape, altM);
+  assert.deepEqual(draft.render(), [messageTitle, ...messageLines.slice(0, 11), readerHint]);
+  draft.keys(pageDown, pageDown);
+  const lastPage = draft.render();
+  assert.deepEqual(lastPage, [messageTitle, ...messageLines.slice(-11), readerHint]);
+  draft.keys(pageDown, pageDown, pageUp);
+  assert.deepEqual(draft.render(), [messageTitle, ...messageLines.slice(lastMessage - 11, lastMessage), readerHint]);
+  draft.keys(escape, fieldEscape);
+  assert.deepEqual(draft.render(), [...saved.slice(0, -5), ...tail(3), contextHint]);
+  draft.keys(enter);
+  const editor = draft.editors[0]!;
+  assert.ok(draft.render().at(-1)?.includes('Alt+M агент'));
+  draft.keys('Сначала', 'tui.input.newLine', 'Добавьте пример.', ...Array<string>(7).fill('tui.editor.cursorLeft'));
+  assert.ok(draft.render().includes(`Добавьте ${draft.marker}пример.`));
+  assert.equal(editor.focused, true);
+  const inputBeforeReading = editor.events.slice();
+  draft.keys(altM, enter, 'tui.input.submit', pageDown);
+  assert.equal(editor.focused, false);
+  draft.terminal.rows = 8;
+  draft.terminal.columns = 20;
+  const compactReader = draft.render();
+  within(compactReader, 6, 20);
+  assert.deepEqual(compactReader.slice(1), [...messageLines.slice(4, 8), '↑↓ · Esc к полю']);
+  assert.deepEqual(editor.events, inputBeforeReading);
+  draft.keys(escape, 'ещё ');
+  assert.ok(draft.render().includes(`Добавьте ещё ${draft.marker}пример.`));
+  assert.deepEqual(editor.frames.at(-1), { width: 20, focused: true });
+  draft.seen.component.focused = false;
+  assert.ok(draft.render().includes('Добавьте ещё пример.'));
+  assert.ok(draft.render().every(line => !line.includes(draft.marker)));
+  draft.seen.component.focused = true;
+  assert.ok(draft.render().includes(`Добавьте ещё ${draft.marker}пример.`));
+  draft.keys(...Array<string>(7).fill('tui.editor.cursorRight'));
+  const pasted = '\x1b[200~\n\nВторой абзац.\t2 | А\nещё\n3\n4\n5\n6\n7\x1b[201~';
+  draft.keys(pasted, 'tui.input.tab', '\x03', enter);
+  assert.deepEqual(editor.events.slice(-4), [pasted, 'tui.input.tab', '\x03', enter]);
+  for (const rows of [8, 4, 3, 0, 12]) {
+    draft.terminal.rows = rows;
+    const frame = draft.render();
+    assert.ok(frame.length <= ({ 8: 6, 4: 2, 3: 1, 0: 0, 12: 8 } as Record<number, number>)[rows]!);
+    assert.equal(frame.some(line => line.includes(`7\t${draft.marker}`)), rows > 0);
+    assert.equal(draft.render(), frame);
+  }
+  draft.terminal.columns = 40;
+  draft.seen.component.invalidate();
+  assert.ok(draft.render().some(line => line.includes(draft.marker)));
+  assert.deepEqual(editor.frames.at(-1), { width: 40, focused: true });
+  assert.equal(draft.editors.length, 1);
+  assert.equal(draft.seen.reads, 1);
+  assert.equal(draft.seen.customs, 1);
+  assert.equal(draft.seen.finishes, 0);
+  assert.deepEqual(draft.inputs, []);
+  assert.deepEqual(draft.emits(), [pair[0]]);
+  const draftCheck = ['node', [cli, 'ask', 'check', '--agent', 'pi', '--native-id', 's1', '--call', 'call-1', '--question', question,
+    '--options', '["A","B"]'], { cwd: root, timeout: 20000 }];
+  assert.deepEqual(pi.calls.slice(beforeDraft), [draftCheck]);
+  draft.keys('tui.input.submit');
+  const chosen = 'Сначала\nДобавьте ещё пример.\n\nВторой абзац.\t2 | А\nещё\n3\n4\n5\n6\n7';
+  const typed = { answer: chosen, custom: true };
+  assert.deepEqual(await draft.result, { details: typed, content: [{ type: 'text', text: JSON.stringify(typed) }] });
+  assert.deepEqual(pi.calls.slice(beforeDraft), [draftCheck, ['node', [cli, 'journal', 'add', '--kind', 'decision', '--data',
+    JSON.stringify({ by: 'engineer', question, options: ['A', 'B'], chosen, session: 's1' }), '-s', 'task:MP-12'], { cwd: root, timeout: 5000 }]]);
+  assert.equal(draft.seen.finishes, 1);
+  assert.deepEqual(draft.emits(), pair);
+
+  for (const [manager, binding] of [[undefined, undefined], [messageBranch, 'tui.editor.cursorLeft'],
+    [messageBranch, 'tui.altScreen.halfPageUp'], [messageBranch, 'app.editor.external']] as const) {
+    const before = pi.calls.length;
+    const panel = open('Q?', 20, 40, 'tui', [], false, undefined, manager, binding);
+    await settled();
+    panel.seen.component.focused = true;
+    startDraft(panel);
+    panel.keys('AB', altM);
+    const frame = panel.render();
+    assert.ok(frame.includes(binding === 'tui.editor.cursorLeft' ? `A${panel.marker}B` : `AB${panel.marker}`));
+    assert.ok(!frame.some(line => line.includes('Alt+M')));
+    assert.deepEqual(panel.editors[0]!.events, ['AB', altM]);
+    panel.keys(fieldEscape);
+    assert.deepEqual(panel.render().slice(-5), [...tail(3), manager ? contextHint : hint]);
+    panel.keys(enter, fieldEscape, escape);
+    assert.deepEqual((await panel.result).details, { answer: null, cancelled: true });
+    assert.deepEqual(pi.calls.slice(before).map(call => (call[1] as string[]).slice(1, 3)), [['ask', 'check']]);
+  }
+
+  for (const read of [false, true]) {
+    const before = pi.calls.length;
+    const panel = open('Q?', 20, 40, 'tui', [], false, undefined, messageBranch);
+    await settled();
+    startDraft(panel);
+    panel.keys('Черновик');
+    const submit = panel.editors[0]!.onSubmit!;
+    if (read) panel.keys(altM);
+    panel.controller.abort();
+    panel.keys(enter, 'tui.input.submit', escape, 'tui.input.submit');
+    submit('Поздний ответ');
+    assert.deepEqual((await panel.result).details, { answer: null, cancelled: true });
+    assert.equal(panel.seen.finishes, 1);
+    assert.deepEqual(panel.emits(), pair);
+    assert.deepEqual(pi.calls.slice(before).map(call => (call[1] as string[]).slice(1, 3)), [['ask', 'check']]);
+  }
 
   const beforeAbort = pi.calls.length;
   const abortedReading = open('Q?', 20, 40, 'tui', [], false, undefined, branch(previous));

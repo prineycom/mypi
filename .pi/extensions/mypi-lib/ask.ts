@@ -8,7 +8,7 @@ export interface AskEvents { emit(channel: string, data: unknown): void }
 
 export interface AskKeybindings { matches(data: string, id: string): boolean }
 
-export interface AskComponent { render(width: number): string[]; handleInput?(data: string): void; invalidate(): void; capturesViewportInput?: boolean }
+export interface AskComponent { render(width: number): string[]; handleInput?(data: string): void; invalidate(): void; capturesViewportInput?: boolean; focused?: boolean }
 
 interface AskEditor {
   focused: boolean;
@@ -64,6 +64,29 @@ export interface AskTool {
 
 const OWN_WORD = 'Своё слово';
 const EXPLAIN = 'Не понимаю вопрос — поясни';
+
+const KEYBINDINGS = [
+  'tui.editor.cursorUp', 'tui.editor.cursorDown', 'tui.editor.historyPrevious', 'tui.editor.historyNext',
+  'tui.editor.cursorLeft', 'tui.editor.cursorRight', 'tui.editor.cursorWordLeft', 'tui.editor.cursorWordRight',
+  'tui.editor.cursorLineStart', 'tui.editor.cursorLineEnd', 'tui.editor.jumpForward', 'tui.editor.jumpBackward',
+  'tui.editor.pageUp', 'tui.editor.pageDown', 'tui.editor.deleteCharBackward', 'tui.editor.deleteCharForward',
+  'tui.editor.deleteWordBackward', 'tui.editor.deleteWordForward', 'tui.editor.deleteToLineStart', 'tui.editor.deleteToLineEnd',
+  'tui.editor.yank', 'tui.editor.yankPop', 'tui.editor.undo', 'tui.input.newLine', 'tui.input.submit', 'tui.input.tab',
+  'tui.input.copy', 'tui.select.up', 'tui.select.down', 'tui.select.pageUp', 'tui.select.pageDown', 'tui.select.confirm',
+  'tui.select.cancel', 'tui.altScreen.pageUp', 'tui.altScreen.pageDown', 'tui.altScreen.halfPageUp',
+  'tui.altScreen.halfPageDown', 'tui.altScreen.lineUp', 'tui.altScreen.lineDown', 'tui.altScreen.previousPrompt',
+  'tui.altScreen.nextPrompt', 'tui.altScreen.search', 'tui.altScreen.searchNext', 'tui.altScreen.searchPrevious',
+  'tui.altScreen.searchClose', 'tui.altScreen.top', 'tui.altScreen.bottom', 'app.interrupt', 'app.clear', 'app.exit',
+  'app.suspend', 'app.editor.external', 'app.clipboard.pasteImage', 'app.session.new', 'app.session.tree', 'app.session.fork',
+  'app.session.resume', 'app.session.togglePath', 'app.session.toggleSort', 'app.session.toggleNamedFilter',
+  'app.session.rename', 'app.session.delete', 'app.session.deleteNoninvasive', 'app.model.select', 'app.model.cycleForward',
+  'app.model.cycleBackward', 'app.models.save', 'app.thinking.cycle', 'app.thinking.save', 'app.thinking.toggle',
+  'app.tools.expand', 'app.message.copy', 'app.message.followUp', 'app.message.dequeue', 'app.tree.foldOrUp',
+  'app.tree.unfoldOrDown', 'app.tree.editLabel', 'app.tree.toggleLabelTimestamp', 'app.tree.filter.default',
+  'app.tree.filter.noTools', 'app.tree.filter.userOnly', 'app.tree.filter.labeledOnly', 'app.tree.filter.all',
+  'app.tree.filter.cycleForward', 'app.tree.filter.cycleBackward', 'app.models.enableAll', 'app.models.clearAll',
+  'app.models.toggleProvider', 'app.models.reorderUp', 'app.models.reorderDown',
+];
 
 const WIDE: [number, number][] = [
   [0x1100, 0x115f], [0x231a, 0x231b], [0x2329, 0x232a], [0x23e9, 0x23ec], [0x23f0, 0x23f0], [0x23f3, 0x23f3], [0x25fd, 0x25fe], [0x2614, 0x2615],
@@ -171,12 +194,19 @@ function askComponent(question: string, list: string[], assistantText: string | 
   let cursor = 0, offset = 0;
   let questionWin: number | undefined, questionLastOffset = 0;
   let reading = false, messageOffset = 0;
-  let editing = false, editor: AskEditor | undefined;
+  let editing = false, focused = false, editor: AskEditor | undefined;
   const questionMoves: (-1 | 1)[] = [];
   const messageMoves: (-1 | 1 | 'pageUp' | 'pageDown')[] = [];
   let cachedWidth: number | undefined, cachedRows: number | undefined, cachedLines: string[] | undefined;
   const invalidate = () => { cachedWidth = undefined; cachedRows = undefined; cachedLines = undefined; editor?.invalidate(); };
   const dim = (text: string) => theme.fg('dim', text);
+  const updateFocus = () => { if (editor) editor.focused = focused && editing && !reading; };
+  const canRead = (data: string) => assistantText !== undefined && !KEYBINDINGS.some(id => kb.matches(data, id));
+  const read = () => {
+    reading = true;
+    messageOffset = 0;
+    messageMoves.length = 0;
+  };
   const applyQuestionMoves = () => {
     if (questionWin === undefined) return;
     if (questionWin > 0) {
@@ -187,9 +217,18 @@ function askComponent(question: string, list: string[], assistantText: string | 
   };
   return {
     capturesViewportInput: true,
+    get focused() { return focused; },
+    set focused(value: boolean) {
+      if (value === focused) return;
+      focused = value;
+      updateFocus();
+      invalidate();
+      tui.requestRender();
+    },
     render(width: number): string[] {
       const rows = tui.terminal.rows;
       if (cachedLines && cachedWidth === width && cachedRows === rows) return cachedLines;
+      if (cachedLines) editor?.invalidate();
       const limit = rows > 0 ? Math.min(Math.max(1, rows - 2), Math.max(Math.floor(2 * rows / 3), list.length + 2)) : 0;
       const hint = limit >= 2;
       const out: string[] = [];
@@ -207,7 +246,11 @@ function askComponent(question: string, list: string[], assistantText: string | 
           messageMoves.length = 0;
           if (title) out.push(theme.fg('accent', theme.bold(fit('Последнее сообщение агента', width))));
           out.push(...lines.slice(messageOffset, messageOffset + messageWin).map(line => fit(line, width)));
-          if (hint) out.push(dim(fit('↑↓ PgUp/PgDn · Esc к списку', width)));
+          if (hint) {
+            const back = editing ? 'Esc к полю' : 'Esc к списку';
+            const full = `↑↓ PgUp/PgDn · ${back}`;
+            out.push(dim(fit(cellWidth(full) <= width ? full : `↑↓ · ${back}`, width)));
+          }
         }
         cachedWidth = width;
         cachedRows = rows;
@@ -217,9 +260,19 @@ function askComponent(question: string, list: string[], assistantText: string | 
       if (editing && editor) {
         if (limit > 0 && width > 0) {
           const title = limit >= 3;
+          const editorLines = editor.render(width);
+          const space = limit - Number(title) - Number(hint);
+          const cursorLine = editorLines.findIndex(line => line.includes(host.CURSOR_MARKER));
+          const start = Math.min(Math.max(0, editorLines.length - space), Math.max(0, cursorLine - Math.floor(space / 2)));
+          const questionSpace = space - editorLines.length;
+          if (questionSpace > 0) out.push(...wrapQuestion(question, width).slice(0, questionSpace).map(line => fit(line, width)));
           if (title) out.push(theme.fg('accent', theme.bold(fit(OWN_WORD, width))));
-          out.push(...editor.render(width).slice(0, limit - Number(title) - Number(hint)));
-          if (hint) out.push(dim(fit('Enter · Esc к списку', width)));
+          out.push(...editorLines.slice(start, start + space));
+          if (hint) {
+            const full = 'Esc к списку · Alt+M агент';
+            const editorHint = canRead('\x1bm') ? (cellWidth(full) <= width ? full : 'Esc · Alt+M агент') : 'Esc к списку';
+            out.push(dim(fit(editorHint, width)));
+          }
         }
         cachedWidth = width;
         cachedRows = rows;
@@ -285,6 +338,7 @@ function askComponent(question: string, list: string[], assistantText: string | 
         else return;
       } else if (editing && editor) {
         if (host.matchesKey(data, 'escape')) editing = false;
+        else if (host.matchesKey(data, 'alt+m') && canRead(data)) read();
         else editor.handleInput(data);
       } else if (kb.matches(data, 'tui.select.up')) cursor = (cursor - 1 + list.length) % list.length;
       else if (kb.matches(data, 'tui.select.down')) cursor = (cursor + 1) % list.length;
@@ -305,19 +359,20 @@ function askComponent(question: string, list: string[], assistantText: string | 
           });
           editor.onSubmit = value => {
             const typed = value.trim();
-            if (editing && typed) done({ typed });
+            if (editing && !reading && typed) done({ typed });
           };
         }
+        applyQuestionMoves();
+        questionWin = undefined;
         editing = true;
       }
       else if (kb.matches(data, 'tui.select.cancel')) { done(undefined); return; }
       else if (assistantText !== undefined && kb.matches(data, 'tui.input.tab')) {
         applyQuestionMoves();
         questionWin = undefined;
-        reading = true;
-        messageOffset = 0;
-        messageMoves.length = 0;
+        read();
       } else return;
+      updateFocus();
       invalidate();
       tui.requestRender();
     },
