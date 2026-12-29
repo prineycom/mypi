@@ -73,8 +73,10 @@ Read when: starting, configuring or diagnosing Claude Code or Pi in this checkou
   Nothing is marked initially, including the recommendation. The `›` shows the current
   row; Space toggles its `[ ]` / `[x]` mark on ordinary options only. The confirmation
   key (Enter by default) on an ordinary row submits the nonempty set in option order,
-  without adding the current row or merging duplicate labels. If Space is the only mapped
-  confirmation key, Enter confirms only when no other active list action uses it.
+  without adding the current row or merging duplicate labels. If marking or opening the
+  reader leaves no usable configured confirmation key, a free Enter confirms. If marking
+  leaves no usable configured cancellation key, a free Escape or, failing that, a free
+  Ctrl+C cancels from the list. Explicitly disabled actions stay disabled.
   An empty set leaves the question open. Reading, resizing and returning from the draft
   keep the marks; Space in the draft types a space. The two action rows
   have no marks: «Не понимаю вопрос — поясни» requests an explanation, and a submitted
