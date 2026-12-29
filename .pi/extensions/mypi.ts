@@ -11,10 +11,18 @@ function spawnDraftEditor(command: string, args: string[], signal: AbortSignal):
   return new Promise((resolve, reject) => {
     signal.throwIfAborted();
     const child = spawn(command, args, { stdio: 'inherit', shell: false });
-    const abort = () => { child.kill('SIGKILL'); };
+    let escalation: ReturnType<typeof setTimeout> | undefined;
+    const abort = () => {
+      if (child.exitCode !== null || child.signalCode !== null) return;
+      child.kill('SIGTERM');
+      escalation = setTimeout(() => {
+        if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+      }, 5_000);
+    };
     let failed = false;
     child.on('error', () => { failed = true; });
     child.once('close', (code, exitSignal) => {
+      clearTimeout(escalation);
       signal.removeEventListener('abort', abort);
       if (!signal.aborted && !failed && code === 0 && exitSignal === null) resolve();
       else reject(new Error('External editor did not close successfully'));
