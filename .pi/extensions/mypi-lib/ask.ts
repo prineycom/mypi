@@ -190,10 +190,17 @@ function bareUrl(raw: string): string {
 function closingDelimiters(source: string) {
   const starts = new Map<number, number>(), ends = new Map<number, number>();
   const pending = new Map<string, number[]>();
+  const intrawordApostrophe = /(?<=[\p{L}\p{M}\p{N}\p{Pc}])['’](?=[\p{L}\p{M}\p{N}\p{Pc}])/uy;
+  const control = /[\x00-\x09\x0b-\x1f\x7f-\x9f]/u;
   let boundary = true;
   for (let i = 0; i < source.length; i++) {
     const char = source[i]!;
     if (/[\n\u2028\u2029]/u.test(char)) pending.clear();
+    else if (control.test(char)) { pending.delete("'"); pending.delete('’'); }
+    if (char === "'" || char === '’') {
+      intrawordApostrophe.lastIndex = i;
+      if (intrawordApostrophe.test(source) || control.test(source[i + 1] ?? '')) { boundary = false; continue; }
+    }
     const start = pending.get(char)?.pop();
     const closer = urlClosers[char];
     const opening: boolean = closer !== undefined && (closer !== char || boundary);
@@ -232,35 +239,37 @@ function questionParts(question: string): QuestionPart[] {
   let from = 0, next = 0;
   while (next < source.length) {
     const token = next;
-    let start = token;
-    while (source[start] !== '[' && (source[start] === '\t' || urlClosers[source[start] ?? ''])) start++;
-    if (source[start] === '[') {
-      const labelEnd = ends.get(start);
-      if (labelEnd !== undefined) {
-        markdownOpen.lastIndex = labelEnd + 1;
-        if (markdownOpen.test(source)) {
-          const targetStart = markdownOpen.lastIndex;
-          const targetEnd = ends.get(targetStart - 1);
-          if (targetEnd === undefined) {
-            let first = targetStart;
-            while (/[^\S\n\u2028\u2029]|[\x00-\x09\x0b-\x1f\x7f-\x9f]/u.test(source[first] ?? '')) first++;
-            next = endOfWord(first);
-            continue;
-          }
-          const label = source.slice(start + 1, labelEnd);
-          const text = clean(label);
-          const target = targetStart === labelEnd + 2 && text.trim() && !/[\[\]]/.test(label)
-            ? urlTarget(source.slice(targetStart, targetEnd)) : undefined;
-          if (target) {
-            addText(source.slice(from, start));
-            parts.push({ text, target });
-            from = targetEnd + 1;
-            next = afterLink(from, start);
-          } else next = endOfWord(targetEnd + 1);
-          continue;
+    let start = token, labelEnd: number | undefined;
+    while (source[start] === '\t' || urlClosers[source[start] ?? '']) {
+      if (source[start] === '[') {
+        const close = ends.get(start);
+        if (close !== undefined) {
+          markdownOpen.lastIndex = close + 1;
+          if (markdownOpen.test(source)) { labelEnd = close; break; }
         }
       }
-      while (urlClosers[source[start] ?? '']) start++;
+      start++;
+    }
+    if (labelEnd !== undefined) {
+      const targetStart = markdownOpen.lastIndex;
+      const targetEnd = ends.get(targetStart - 1);
+      if (targetEnd === undefined) {
+        let first = targetStart;
+        while (/[^\S\n\u2028\u2029]|[\x00-\x09\x0b-\x1f\x7f-\x9f]/u.test(source[first] ?? '')) first++;
+        next = endOfWord(first);
+        continue;
+      }
+      const label = source.slice(start + 1, labelEnd);
+      const text = clean(label);
+      const target = targetStart === labelEnd + 2 && text.trim() && !/[\[\]]/.test(label)
+        ? urlTarget(source.slice(targetStart, targetEnd)) : undefined;
+      if (target) {
+        addText(source.slice(from, start));
+        parts.push({ text, target });
+        from = targetEnd + 1;
+        next = afterLink(from, start);
+      } else next = endOfWord(targetEnd + 1);
+      continue;
     }
     if (!/^https?:\/\//i.test(source.slice(start, start + 8))) {
       const end = endOfWord(start);

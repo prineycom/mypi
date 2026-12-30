@@ -959,6 +959,20 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
       'См. (отчёт https://bad.test/path)/«https://hidden.test/» \x1b]8;;https://valid.test/\x07https://valid.test/\x1b]8;;\x07'],
     ['[Битая](https://bad.test/%ZZ)/[Скрыто](https://hidden.test/) https://valid.test/',
       '[Битая](https://bad.test/%ZZ)/[Скрыто](https://hidden.test/) \x1b]8;;https://valid.test/\x07https://valid.test/\x1b]8;;\x07'],
+    ['See ‘the team’s report https://a.test/a’/«https://b.test/b»?',
+      'See ‘the team’s report \x1b]8;;https://a.test/a\x07https://a.test/a\x1b]8;;\x07’/«\x1b]8;;https://b.test/b\x07https://b.test/b\x1b]8;;\x07»?'],
+    ["'https://example.test/O'Reilly'/«https://b.test/b»",
+      "'\x1b]8;;https://example.test/O'Reilly\x07https://example.test/O'Reilly\x1b]8;;\x07'/«\x1b]8;;https://b.test/b\x07https://b.test/b\x1b]8;;\x07»"],
+    ["See 'l'équipe https://a.test/a'/([[Сводка](https://b.test/b)])",
+      "See 'l'équipe \x1b]8;;https://a.test/a\x07https://a.test/a\x1b]8;;\x07'/([\x1b]8;;https://b.test/b\x07Сводка\x1b]8;;\x07])"],
+    ['‘зв’язок https://a.test/п’ять’/[[https://label.test/](https://b.test/b)]',
+      '‘зв’язок \x1b]8;;https://a.test/п’ять\x07https://a.test/п’ять\x1b]8;;\x07’/[\x1b]8;;https://b.test/b\x07https://label.test/\x1b]8;;\x07]'],
+    ["'https://bad.test/O'\x07Reilly'/«https://hidden.test/» https://valid.test/",
+      "'https://bad.test/O'Reilly'/«https://hidden.test/» \x1b]8;;https://valid.test/\x07https://valid.test/\x1b]8;;\x07"],
+    ['Сравнить [[https://label.test/](https://bad.test/%ZZ) или https://b.test/b]',
+      'Сравнить [[https://label.test/](https://bad.test/%ZZ) или \x1b]8;;https://b.test/b\x07https://b.test/b\x1b]8;;\x07]'],
+    ['([[Сводка](https://bad.test/\x07path)]/[Скрыто](https://hidden.test/)) «https://b.test/b»',
+      '([[Сводка](https://bad.test/path)]/[Скрыто](https://hidden.test/)) «\x1b]8;;https://b.test/b\x07https://b.test/b\x1b]8;;\x07»'],
   ] as const;
   const fallback = open(longUrl, 20, 40, 'tui', [], false, undefined, undefined, undefined, false);
   assert.deepEqual(fallback.render(), ['Вопрос', 'https://example.test/0123456789012345678', '?q=a%2Fb&n=2#tail', '', ...tail(0), hint]);
@@ -2009,6 +2023,7 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
     const list = panel.render();
     startDraft(panel);
     phraseFrames.push([list, panel.render()]);
+    assert.equal(panel.seen.finishes, 0);
     panel.keys(fieldEscape, escape);
     assert.deepEqual((await panel.result).details, { answer: null, cancelled: true });
     assert.equal(panel.seen.finishes, 1);
