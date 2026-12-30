@@ -745,7 +745,7 @@ test('pi extension mypi_ask asks one question with the recommendation first and 
   assert.deepEqual(pi.emits.slice(from), pair);
 });
 
-test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable question and a visible selection', async () => {
+test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable question and a visible selection', async t => {
   const wrapped = wrapQuestion('Первый абзац.\n\nВторой абзац длиннее ширины экрана\n' + 'x'.repeat(25) + '\n\tтаб\x1b[31m красный\n  отступ', 10);
   assert.deepEqual(wrapped, ['Первый', 'абзац.', '', 'Второй', 'абзац', 'длиннее', 'ширины', 'экрана', 'xxxxxxxxxx', 'xxxxxxxxxx', 'xxxxx', '  таб', 'красный', '  отступ']);
   assert.deepEqual(wrapQuestion('漢字漢字漢字 ab', 4), ['漢字', '漢字', '漢字', 'ab']);
@@ -840,8 +840,10 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
         case 'space': return data === ' ' || data === '\x1b[32u';
         case 'enter': case 'return': return data === '\r' || data === '\x1b[13u';
         case 'shift+enter': case 'shift+return': return data === '\x1b[13;2u';
+        case 'ctrl+shift+enter': return data === '\x1b[13;6u';
         case 'escape': case 'esc': return data === '\x1b' || data === '\x1b[27u';
         case 'ctrl+c': return data === '\x03' || data === '\x1b[99;5u';
+        case 'ctrl+i': return data === '\t' || data === '\x1b[105;5u';
         case 'ctrl+m': return data === '\r' || data === '\x1b[109;5u';
         case 'tab': return data === '\t' || data === '\x1b[9u';
         case 'up': return data === '\x1b[A';
@@ -1997,6 +1999,85 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
   assert.match(letterReader.render(17).at(-1)!, /\bb отправить/);
   letterReader.keys('b');
   await finishedRemap(letterReader, letterBefore, { answers: ['A'], custom: false }, [checkRemap, journal('Q?', askOptions, '["A"]')]);
+
+  await t.test('keeps confirmation reachable when the legacy Ctrl+I event opens the reader', async t => {
+    for (const [moves, hint, details, calls] of [
+      [[], 'отправить', { answers: ['A'], custom: false }, [checkRemap, journal('Q?', askOptions, '["A"]')]],
+      [['\x1b[A'], 'свой ответ', { answer: 'Текст', custom: true }, [checkRemap, journal('Q?', askOptions, 'Текст')]],
+      [['\x1b[A', '\x1b[A'], 'пояснить', { answer: null, explain: true }, [checkRemap]],
+    ] as const) {
+      const before = pi.calls.length;
+      const panel = openWithConfirm(['space', 'ctrl+i'], true);
+      t.after(async () => { panel.controller.abort(); await panel.result; });
+      await settled();
+      panel.keys(' ', ...moves, '\t', '\r');
+      assert.ok(panel.render(80).includes('Previous explanation.'));
+      waitingRemap(panel, before);
+      panel.keys('\x1b');
+      const full = panel.render(80).at(-1)!;
+      const narrow = panel.render(17).at(-1)!;
+      panel.keys('\r');
+      if (moves.length === 1) {
+        assert.equal(panel.editors.length, 1);
+        waitingRemap(panel, before);
+        panel.keys('Текст', 'tui.input.submit');
+      }
+      await finishedRemap(panel, before, details, [...calls]);
+      assert.ok(full.includes(`Enter ${hint}`));
+      assert.match(narrow, /\bEnter\b/);
+    }
+    const reaskBefore = pi.calls.length;
+    const reask = openWithConfirm(['space', 'ctrl+i'], true);
+    t.after(async () => { reask.controller.abort(); await reask.result; });
+    await settled();
+    waitingRemap(reask, reaskBefore, []);
+    reask.keys('\x1b');
+    await finishedRemap(reask, reaskBefore, { answer: null, cancelled: true }, []);
+
+    const kittyBefore = pi.calls.length;
+    const kitty = openWithConfirm(['space', 'ctrl+i', 'y'], true);
+    t.after(async () => { kitty.controller.abort(); await kitty.result; });
+    await settled();
+    kitty.keys('\x1b[32u', '\x1b[9u');
+    assert.ok(kitty.render(80).includes('Previous explanation.'));
+    kitty.keys('\x1b[27u', '\r');
+    waitingRemap(kitty, kittyBefore);
+    assert.match(kitty.render(80).at(-1)!, /\by отправить/);
+    assert.doesNotMatch(kitty.render(80).at(-1)!, /ctrl\+i|Enter/);
+    kitty.keys('\x1b[105;5u');
+    await finishedRemap(kitty, kittyBefore, { answers: ['A'], custom: false }, [checkRemap, journal('Q?', askOptions, '["A"]')]);
+
+    const enterBefore = pi.calls.length;
+    const enterReader = openWithConfirm(['space'], true, { [tab]: ['ctrl+m'] });
+    t.after(async () => { enterReader.controller.abort(); await enterReader.result; });
+    await settled();
+    enterReader.keys(' ', '\r');
+    assert.ok(enterReader.render(80).includes('Previous explanation.'));
+    enterReader.keys('\x1b', '\x1b[13u');
+    waitingRemap(enterReader, enterBefore);
+    assert.match(enterReader.render(17).at(-1)!, /\ba отправить/);
+    enterReader.keys('a');
+    await finishedRemap(enterReader, enterBefore, { answers: ['A'], custom: false }, [checkRemap, journal('Q?', askOptions, '["A"]')]);
+  });
+
+  await t.test('shows a complete confirmation shortcut on a narrow marked list', async t => {
+    for (const [keys, width, hint, data] of [
+      [['ctrl+shift+enter'], 17, /^ctrl\+shift\+enter✓$/, '\x1b[13;6u'],
+      [['ctrl+shift+enter', 'y'], 16, /\by(?:✓| отправить)/, 'y'],
+    ] as const) {
+      const before = pi.calls.length;
+      const panel = openWithConfirm(keys, true);
+      t.after(async () => { panel.controller.abort(); await panel.result; });
+      await settled();
+      panel.keys(' ');
+      waitingRemap(panel, before);
+      const lines = panel.render(width);
+      assert.ok(lines.every(line => cellWidth(line) <= width));
+      assert.match(lines.at(-1)!, hint);
+      panel.keys(data);
+      await finishedRemap(panel, before, { answers: ['A'], custom: false }, [checkRemap, journal('Q?', askOptions, '["A"]')]);
+    }
+  });
 
   const fromMulti = pi.calls.length;
   const multi = open(multiQuestion, 20, 40, 'tui', [], false, attachments, undefined, undefined, true);

@@ -202,6 +202,7 @@ function fit(text: string, width: number): string {
 type AskChoice = number | { typed: string } | { indices: number[] } | undefined;
 
 const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+const legacyKeyInputs = Array.from({ length: 128 }, (_, code) => String.fromCharCode(code)).flatMap(data => [data, `\x1b${data}`]);
 
 function normalizeDraft(text: string): string {
   return text.replace(/\r\n?/g, '\n').replaceAll('\t', '    ');
@@ -233,17 +234,23 @@ function askComponent(question: string, list: string[], multiSelect: boolean, as
     || (cancelFallback !== undefined && host.matchesKey(data, cancelFallback) && !claims(cancelClaims, data));
   const claimed = (data: string) => cancels(data) || claims(listMoves, data) || claims(readerActions, data);
   const kittyEnter = '\x1b[13u';
-  const availableConfirm = confirmKeys.filter(key => available(listActions, key));
-  const confirmFallback = availableConfirm.length === 0 && confirmKeys.some(key => !sharesKey(beforeReader, key)
-    && (host.matchesKey(' ', key) || sharesKey(readerActions, key)))
-    ? ['\r', kittyEnter, '\n'].every(data => !host.matchesKey(data, 'enter') || !claimed(data)) ? 'enter'
-      : [...'abcdefghijklmnopqrstuvwxyz'].find(key => [key, `\x1b[${key.charCodeAt(0)}u`].every(data => !claimed(data)))
+  const overlaps = (actions: string[], key: string) => actions.length > 0 && (sharesKey(actions, key)
+    || legacyKeyInputs.some(data => host.matchesKey(data, key) && claims(actions, data)));
+  const availableConfirm = confirmKeys.filter(key => !host.matchesKey(' ', key) && !overlaps(listActions, key));
+  const enterInputs = ['\r', '\n', '\x1bOM', kittyEnter, '\x1b[57414u'];
+  const enterFree = multiSelect && enterInputs.every(data => !host.matchesKey(data, 'enter') || !claimed(data));
+  const confirmFallback = availableConfirm.length === 0 && confirmKeys.some(key => !overlaps(beforeReader, key)
+    && (host.matchesKey(' ', key) || overlaps(readerActions, key)))
+    ? enterFree ? 'enter' : [...'abcdefghijklmnopqrstuvwxyz'].find(key => [key, `\x1b[${key.charCodeAt(0)}u`].every(data => !claimed(data)))
     : undefined;
   const confirms = (data: string) => !claimed(data)
     && (kb.matches(data, confirm) || (confirmFallback !== undefined && host.matchesKey(data, confirmFallback)));
-  const confirmHint = !multiSelect ? undefined : confirms('\r') && confirms(kittyEnter) ? 'Enter'
-    : confirmFallback ?? availableConfirm.find(key => keyId(key) !== 'enter' && (keyId(key) !== 'escape' || escapeInputs.every(confirms)));
-  const confirmsWithEscape = confirmHint !== undefined && host.matchesKey('\x1b[27u', confirmHint);
+  const otherConfirmHints = availableConfirm.filter(key => keyId(key) !== 'enter' && (keyId(key) !== 'escape' || escapeInputs.every(confirms)))
+    .map(key => keyId(key) === 'escape' ? 'Escape' : key);
+  const confirmHints = enterFree && confirms('\r') && confirms(kittyEnter) ? ['Enter', ...otherConfirmHints]
+    : confirmFallback ? [confirmFallback] : otherConfirmHints;
+  const confirmHint = confirmHints[0];
+  const confirmsWithEscape = confirmHint === 'Escape';
   const listMove = (data: string) => listMoves.find(id => kb.matches(data, id));
   const choiceHint = multiSelect && listMove('\x1b[A') === 'tui.select.up' && listMove('\x1b[B') === 'tui.select.down' ? ' ↑↓' : '';
   const scrollHint = multiSelect && listMove('\x1b[D') === 'tui.editor.cursorLeft' && listMove('\x1b[C') === 'tui.editor.cursorRight' ? ' ←→' : '';
@@ -457,7 +464,8 @@ function askComponent(question: string, list: string[], multiSelect: boolean, as
           const keys = `${prefix}${shortAction ? ` ${shortAction}` : ''}${suffix}`.trimStart();
           const primary = (action ?? (marked.size && key ? `${key} отправить` : '')).trimStart();
           const fallbackAction = primary && confirmFallback && confirmFallback !== 'enter' ? [primary + suffix, primary] : [];
-          const shown = [full, ...fallbackAction, compact, keys, confirmsWithEscape ? shortAction : primary, shortAction]
+          const confirmOnly = service || marked.size ? confirmHints.map(key => `${key}✓`) : [];
+          const shown = [full, ...fallbackAction, compact, keys, confirmsWithEscape ? shortAction : primary, ...confirmOnly, shortAction]
             .find(text => text && cellWidth(text) <= width);
           out.push(dim(shown ?? (service ? '' : fit('␣', width))));
         } else if (assistantText === undefined) out.push(dim(fit('↑↓ выбор · ←→ текст · Enter · Esc' + (arrows ? ` · ${arrows}` : ''), width)));
