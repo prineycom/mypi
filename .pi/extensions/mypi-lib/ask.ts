@@ -244,11 +244,14 @@ function questionParts(question: string): QuestionPart[] {
     }
     return i;
   };
-  const skipProse = (from: number) => {
+  const skipFragment = (from: number) => {
     let i = skipControls(from);
     while (i < question.length && !fragmentBreak(i)) {
-      if (markdownAt(i)) return skipWord(i);
-      i = skipControls(i + 1);
+      const markdown = markdownAt(i);
+      if (markdown) {
+        if (markdown.targetTo === undefined) return skipWord(firstTargetWord(markdown.targetFrom));
+        i = skipControls(markdown.targetTo + 1);
+      } else i = skipControls(i + 1);
     }
     return i;
   };
@@ -262,7 +265,7 @@ function questionParts(question: string): QuestionPart[] {
     let i = skipControls(from);
     while (separator.test(question[i] ?? '') || bracketClose.test(question[i] ?? '') ||
       (quoteClose.test(question[i] ?? '') && quoteEndsAt(i))) i = skipControls(i + 1);
-    return opening.test(question[i] ?? '') ? i : skipProse(i);
+    return opening.test(question[i] ?? '') ? i : skipFragment(i);
   };
   const linkAt = (targetFrom: number, targetTo: number): QuestionLink | undefined => {
     const raw = urlTarget(question.slice(targetFrom, targetTo));
@@ -303,10 +306,10 @@ function questionParts(question: string): QuestionPart[] {
       const link = targetFrom === labelTo + 2 && text.trim() && !/[\[\]]/.test(text) && balanced(targetFrom, targetTo)
         ? linkAt(targetFrom, targetTo) : undefined;
       if (link) appendLink(from, to, text, link);
-      next = link ? afterClosed(to) : skipWord(to);
+      next = link ? afterClosed(to) : skipFragment(to);
       continue;
     }
-    if (!/^https?:\/\//i.test(question.slice(from, from + 8))) { next = skipProse(from); continue; }
+    if (!/^https?:\/\//i.test(question.slice(from, from + 8))) { next = skipFragment(from); continue; }
     const ends: number[] = [];
     let to = from, broken = false, closed = false, hasQueryOrFragment = false;
     while (to < question.length && !wordBreak(to)) {
@@ -332,7 +335,7 @@ function questionParts(question: string): QuestionPart[] {
     if (!closed && !hasQueryOrFragment) while (targetTo > from && /[.,!]/.test(question[targetTo - 1]!)) targetTo--;
     const link = !broken && ends.length === 0 ? linkAt(from, targetTo) : undefined;
     if (link) appendLink(from, targetTo, link.raw, link);
-    next = closed ? (link ? afterClosed(to + 1) : skipWord(to)) : to;
+    next = closed ? (link ? afterClosed(to + 1) : skipFragment(to + 1)) : to;
   }
   if (plainFrom < question.length) parts.push({ from: plainFrom, to: question.length, text: plainText(plainFrom, question.length) });
   return parts;

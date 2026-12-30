@@ -2096,6 +2096,25 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
       `«${span(a, a)}»,далее`, `Отчёт: ${span(a, 'Сводка')}`, `«${span(a, a)}» «${span(b, b)}»`,
       `«${span(a, a)}»,далее ${span(b, 'Сводка')}`, 'Конец',
     ]],
+    [[
+      `[Bad](https://bad.test/%ZZ)\t[Good](${valid})`,
+      `«https://bad.test/%ZZ»\t«${valid}»`,
+      `[Bad](https://bad.test/%ZZ) [Good](${valid})`,
+      `«https://bad.test/%ZZ» «${valid}»`,
+      `[Bad](https://bad.test/%ZZ)/[Hidden\t${b}](${b})\t[Good](${valid})`,
+      `«https://bad.test/%ZZ»/\x1b]8;;\t${b}\x07«${b}»\t«${valid}»`,
+      `tail[Hidden](${b})\t[Good](${valid})`,
+      `«${a}»,tail[Hidden](${b})\t[Good](${valid})`,
+    ].join('\n'), [
+      `[Bad](https://bad.test/%ZZ) ${span(valid, 'Good')}`,
+      `«https://bad.test/%ZZ» «${span(valid, valid)}»`,
+      `[Bad](https://bad.test/%ZZ) ${span(valid, 'Good')}`,
+      `«https://bad.test/%ZZ» «${span(valid, valid)}»`,
+      `[Bad](https://bad.test/%ZZ)/[Hidden ${b}](${b}) ${span(valid, 'Good')}`,
+      `«https://bad.test/%ZZ»/«${b}» «${span(valid, valid)}»`,
+      `tail[Hidden](${b}) ${span(valid, 'Good')}`,
+      `«${span(a, a)}»,tail[Hidden](${b}) ${span(valid, 'Good')}`,
+    ], 96, 24],
   ];
   const matrixFrames = [];
   for (const [raw, , width = 96, rows = 20] of linkCases) {
