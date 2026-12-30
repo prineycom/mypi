@@ -1,3 +1,6 @@
+import { stepList } from './ask-list.js';
+import type { ListAction, ListState } from './ask-list.js';
+
 export interface AskParams { question: string; options: string[]; multiSelect?: boolean }
 
 export type EditDraft = (draft: string, signal: AbortSignal) => Promise<string | undefined>;
@@ -210,7 +213,7 @@ function normalizeDraft(text: string): string {
 
 function askComponent(question: string, list: string[], multiSelect: boolean, assistantText: string | undefined, tui: AskTui, theme: AskTheme, kb: AskKeybindings,
   host: AskEditorHost, done: (value: AskChoice, error?: Error) => void, signal: AbortSignal, editDraft?: EditDraft): AskComponent {
-  const marked = new Set<number>();
+  let selection: ListState = { cursor: 0, marked: new Set() };
   const confirm = 'tui.select.confirm';
   const confirmKeys = multiSelect ? kb.getKeys(confirm) : [];
   const listMoves = ['tui.select.up', 'tui.select.down', 'tui.editor.cursorLeft', 'tui.select.pageUp', 'tui.editor.cursorRight', 'tui.select.pageDown'];
@@ -259,7 +262,7 @@ function askComponent(question: string, list: string[], multiSelect: boolean, as
   const cancelHint = cancelKey ? ` ${cancelKey}` : '';
   const readerHint = multiSelect && assistantText !== undefined && ['\t', '\x1b[9u'].every(data =>
     kb.matches(data, tab) && !kb.matches(data, cancel) && !listMove(data)) ? ' Tab' : '';
-  let cursor = 0, offset = 0;
+  let offset = 0;
   let questionWin: number | undefined, questionLastOffset = 0;
   let reading = false, messageOffset = 0;
   let editing = false, focused = false, editor: AskEditor | undefined;
@@ -343,6 +346,32 @@ function askComponent(question: string, list: string[], multiSelect: boolean, as
       for (const move of questionMoves) offset = Math.max(0, Math.min(questionLastOffset, offset + move * questionWin));
     }
     questionMoves.length = 0;
+  };
+  const openDraft = () => {
+    if (!editor) {
+      editor = new host.Editor(tui, {
+        borderColor: s => theme.fg('accent', s),
+        selectList: {
+          selectedPrefix: t => theme.fg('accent', t),
+          selectedText: t => theme.fg('accent', t),
+          description: t => theme.fg('muted', t),
+          scrollInfo: t => theme.fg('dim', t),
+          noMatch: t => theme.fg('warning', t),
+        },
+      });
+      editor.onSubmit = value => {
+        const typed = value.trim();
+        if (!finished && !signal.aborted && !busy && editing && !reading && typed) close({ typed });
+      };
+    }
+    applyQuestionMoves();
+    questionWin = undefined;
+    editing = true;
+  };
+  const readFromList = () => {
+    applyQuestionMoves();
+    questionWin = undefined;
+    read();
   };
   if (signal.aborted) abort();
   else signal.addEventListener('abort', abort, { once: true });
@@ -440,6 +469,7 @@ function askComponent(question: string, list: string[], multiSelect: boolean, as
         questionWin = 0;
         applyQuestionMoves();
       }
+      const { cursor, marked } = selection;
       if (limit > 0) {
         const start = Math.min(list.length - optionRows, Math.max(0, cursor - Math.floor((optionRows - 1) / 2)));
         for (let index = start; index < start + optionRows; index++) {
@@ -510,45 +540,34 @@ function askComponent(question: string, list: string[], multiSelect: boolean, as
           if (editorLayoutWidth !== layoutWidth) renderEditor(editor, layoutWidth + 1);
           editor.handleInput(data);
         }
-      } else if (multiSelect && host.matchesKey(data, 'space')) {
-        if (cursor >= list.length - 2) return;
-        if (!marked.delete(cursor)) marked.add(cursor);
-      } else if (kb.matches(data, 'tui.select.up')) cursor = (cursor - 1 + list.length) % list.length;
-      else if (kb.matches(data, 'tui.select.down')) cursor = (cursor + 1) % list.length;
+      } else if (multiSelect) {
+        const move = listMove(data);
+        const action: ListAction | undefined = host.matchesKey(data, 'space') ? 'toggle'
+          : move === 'tui.select.up' ? 'up' : move === 'tui.select.down' ? 'down'
+          : move === 'tui.editor.cursorLeft' || move === 'tui.select.pageUp' ? 'questionBack'
+          : move ? 'questionForward' : confirms(data) ? 'confirm' : cancels(data) ? 'cancel'
+          : assistantText !== undefined && kb.matches(data, tab) ? 'read' : undefined;
+        const { state, outcome } = stepList(selection, list.length - 2, action);
+        if (!outcome && state === selection) return;
+        selection = state;
+        switch (outcome?.kind) {
+          case 'submit': close({ indices: outcome.indices }); return;
+          case 'explain': close(list.length - 2); return;
+          case 'cancel': close(undefined); return;
+          case 'edit': openDraft(); break;
+          case 'read': readFromList(); break;
+          case 'question': questionMoves.push(outcome.direction); break;
+        }
+      } else if (kb.matches(data, 'tui.select.up')) selection.cursor = (selection.cursor - 1 + list.length) % list.length;
+      else if (kb.matches(data, 'tui.select.down')) selection.cursor = (selection.cursor + 1) % list.length;
       else if (kb.matches(data, 'tui.editor.cursorLeft') || kb.matches(data, 'tui.select.pageUp')) questionMoves.push(-1);
       else if (kb.matches(data, 'tui.editor.cursorRight') || kb.matches(data, 'tui.select.pageDown')) questionMoves.push(1);
-      else if (multiSelect ? confirms(data) : kb.matches(data, confirm)) {
-        if (multiSelect && cursor < list.length - 2) {
-          if (marked.size) close({ indices: [...marked].sort((a, b) => a - b) });
-          return;
-        }
-        if (cursor !== list.length - 1) { close(cursor); return; }
-        if (!editor) {
-          editor = new host.Editor(tui, {
-            borderColor: s => theme.fg('accent', s),
-            selectList: {
-              selectedPrefix: t => theme.fg('accent', t),
-              selectedText: t => theme.fg('accent', t),
-              description: t => theme.fg('muted', t),
-              scrollInfo: t => theme.fg('dim', t),
-              noMatch: t => theme.fg('warning', t),
-            },
-          });
-          editor.onSubmit = value => {
-            const typed = value.trim();
-            if (!finished && !signal.aborted && !busy && editing && !reading && typed) close({ typed });
-          };
-        }
-        applyQuestionMoves();
-        questionWin = undefined;
-        editing = true;
-      }
-      else if (cancels(data)) { close(undefined); return; }
-      else if (assistantText !== undefined && kb.matches(data, 'tui.input.tab')) {
-        applyQuestionMoves();
-        questionWin = undefined;
-        read();
-      } else return;
+      else if (kb.matches(data, confirm)) {
+        if (selection.cursor !== list.length - 1) { close(selection.cursor); return; }
+        openDraft();
+      } else if (kb.matches(data, cancel)) { close(undefined); return; }
+      else if (assistantText !== undefined && kb.matches(data, tab)) readFromList();
+      else return;
       updateFocus();
       invalidate();
       tui.requestRender();
