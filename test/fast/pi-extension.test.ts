@@ -844,6 +844,7 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
     assert.equal(lines.length, rows);
     for (const line of lines) assert.ok(cellWidth(line) <= width, line);
   };
+  const span = (target: string, text: string) => `\x1b]8;;${target}\x07${text}\x1b]8;;\x07`;
   const longUrl = 'https://example.test/0123456789012345678?q=a%2Fb&n=2#tail';
   const linked = open(longUrl + '\n\t\x1b[31mТекст\x1b]8;;https://hidden.test/\x07 без\x1b]8;;\x1b\\\x07\x85 ссылки');
   const linkedFrame = linked.render();
@@ -904,28 +905,22 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
       'https://example.test/%ZZ(https://nested.test) https://a.test/?q= bad'],
     ['Safe\x1b]8;;https://hidden.test\x1b\\.\x90 https://hidden.test\x9c\x7f\x1b[\nNext\x1b]8;; https://hidden.test', 'Safe.\nNext'],
   ];
-  const unsafeLinks = open(cases.map(([raw]) => raw).join('\n'), 39, 96);
-  assert.deepEqual(unsafeLinks.render().slice(1, -6), cases.flatMap(([, line]) => line!.split('\n')));
-  unsafeLinks.keys('tui.select.cancel');
-  assert.deepEqual((await unsafeLinks.result).details, { answer: null, cancelled: true });
-  const boundaries = open([
+  const boundaries = [
     'См. «(https://example.test/a)»',
     '"(https://example.test/a(b)?v=1#top?)"?',
     '//outer.test/?next=[https://inner.test/] https://valid.test/#end?',
     'https\x1b://outer.test/?next=[https://inner.test/] https://valid.test/#end?',
     'path/to/entry?next=[nested](https://inner.test/)',
     '[https://example.test/]',
-  ].join('\n'), 20, 96);
-  const boundaryFrame = boundaries.render();
-  boundaries.keys('tui.select.cancel');
-  assert.deepEqual((await boundaries.result).details, { answer: null, cancelled: true });
-  assert.deepEqual(boundaryFrame, ['Вопрос',
+  ].join('\n');
+  const boundaryLines = [
     'См. «(\x1b]8;;https://example.test/a\x07https://example.test/a\x1b]8;;\x07)»',
     '"(\x1b]8;;https://example.test/a(b)?v=1#top?\x07https://example.test/a(b)?v=1#top?\x1b]8;;\x07)"?',
     '//outer.test/?next=[https://inner.test/] \x1b]8;;https://valid.test/#end?\x07https://valid.test/#end?\x1b]8;;\x07',
     'https//outer.test/?next=[https://inner.test/] \x1b]8;;https://valid.test/#end?\x07https://valid.test/#end?\x1b]8;;\x07',
     'path/to/entry?next=[nested](https://inner.test/)',
-    '[\x1b]8;;https://example.test/\x07https://example.test/\x1b]8;;\x07]', '', ...tail(0), hint]);
+    '[\x1b]8;;https://example.test/\x07https://example.test/\x1b]8;;\x07]',
+  ];
   const structural = [
     ['https://valid.test/before\nДо\x1b[31\x1b]8;;\nhttps://hidden.test/', [
       '\x1b]8;;https://valid.test/before\x07https://valid.test/before\x1b]8;;\x07', 'До',
@@ -963,14 +958,6 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
       '[Битая](https://bad.test/path)[Скрыто](https://hidden.test/) \x1b]8;;https://b.test/b\x07https://b.test/b\x1b]8;;\x07',
     ]],
   ] as const;
-  const structuralFrames = [];
-  for (const [question, , width = 96] of structural) {
-    const panel = open(question, 20, width);
-    structuralFrames.push(panel.render());
-    panel.keys('tui.select.cancel');
-    assert.deepEqual((await panel.result).details, { answer: null, cancelled: true });
-  }
-  assert.deepEqual(structuralFrames, structural.map(([, lines]) => ['Вопрос', ...lines, '', ...tail(0), hint]));
   const phraseCases = [
     ['См. (отчёт https://example.test/a)…',
       'См. (отчёт \x1b]8;;https://example.test/a\x07https://example.test/a\x1b]8;;\x07)…'],
@@ -1912,7 +1899,6 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
     `[Длинная подпись 漢 и ещё слово](${labelUrl})`, longUrl,
     '[битая](https://example.test/ next', '[плохая](https://a.test/?q=\x07end)', '[x](https:///bad.test) рядом', 'Конец',
   ].join('\n');
-  const span = (target: string, text: string) => `\x1b]8;;${target}\x07${text}\x1b]8;;\x07`;
   const summaries = `${span(summaryUrl, 'Сводка')} и ${span(otherUrl, 'Сводка')}${span(summaryUrl, 'Сводка')}`;
   const [urlHead, urlTail] = ['https://example.test/0123456789012345678', '?q=a%2Fb&n=2#tail'];
   const invalid = ['[битая](https://example.test/ next', '[плохая](https://a.test/?q=end)', '[x](https:///bad.test) рядом', 'Конец'];
@@ -2044,14 +2030,38 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
     assert.equal(panel.seen.finishes, Number(action !== 'rpc'));
     assert.deepEqual(panel.emits(), pair);
   }
-  const phraseFrames = [];
-  for (const [raw] of phraseCases) {
+  const a = 'https://a.test/a', b = 'https://b.test/b', valid = 'https://valid.test/';
+  const colored = [
+    [`See ‘the teams’ report ${a}’/«${b}»?`, [`See ‘the teams’ report ${span(a, a)}’/«${span(b, b)}»?`]],
+    [`See ‘\x1b[1mreport\x1b[0m ${a}’/«${b}»?`, [`See ‘report ${span(a, a)}’/«${span(b, b)}»?`]],
+    [`\x1b[31m[See https://label.test/](https://bad.test/%ZZ)\x1b[0m ${valid}`, [`[See https://label.test/](https://bad.test/%ZZ) ${span(valid, valid)}`]],
+    [`\x1b[31m[See https://label.test/](${b})\x1b[0m ${valid}`, [`${span(b, 'See https://label.test/')} ${span(valid, valid)}`]],
+  ] as const;
+  const linkCases: (readonly [string, readonly string[], number?, number?])[] = [
+    ...colored,
+    [`[[See https://label.test/](https://bad.test/%ZZ)] ${valid}`, [`[[See https://label.test/](https://bad.test/%ZZ)] ${span(valid, valid)}`]],
+    [`[[See https://label.test/](${b})] ${valid}`, [`[${span(b, 'See https://label.test/')}] ${span(valid, valid)}`]],
+    [`См. (полный отчёт за месяц https://[::1]/a(b)?q=a%2Fb#tail?)…`,
+      [`См. (полный отчёт за месяц ${span('https://[::1]/a(b)?q=a%2Fb#tail?', 'https://[::1]/a(b)?q=a%2Fb#tail?')})…`]],
+    [`\x1bP hidden\nhttps://hidden.test/\x1b\\\x98 hide\x9c\x1b^ hide\x1b\\\x9f hide\x9c${valid}\r\nEnd\x1b_\nhttps://hidden.test/`,
+      [span(valid, valid), 'End']],
+    [`https://bad.test/\x1b[31m[x](https://hidden.test/) ${valid}`, [`https://bad.test/[x](https://hidden.test/) ${span(valid, valid)}`]],
+    [`//outer.test/?next=[See https://hidden.test/](https://inner.test/) ${valid}`, [`//outer.test/?next=[See https://hidden.test/](https://inner.test/) ${span(valid, valid)}`]],
+    [`[broken]( \r\n${valid}`, ['[broken](', span(valid, valid)]],
+    [`[See https://label.test/]\t(${b}) ${valid}`, [`[See https://label.test/] (${b}) ${span(valid, valid)}`]],
+    [cases.map(([raw]) => raw).join('\n'), cases.flatMap(([, line]) => line!.split('\n')), 96, 39],
+    [boundaries, boundaryLines],
+    ...structural,
+    ...phraseCases.map(([raw, line]) => [raw, [line]] as const),
+  ];
+  const matrixFrames = [];
+  for (const [raw, , width = 96, rows = 20] of linkCases) {
     const before = pi.calls.length;
-    const panel = open(raw, 20, 96);
+    const panel = open(raw, rows, width);
     await settled();
     const list = panel.render();
     startDraft(panel);
-    phraseFrames.push([list, panel.render()]);
+    matrixFrames.push([list, panel.render()]);
     assert.equal(panel.seen.finishes, 0);
     panel.keys(fieldEscape, escape);
     assert.deepEqual((await panel.result).details, { answer: null, cancelled: true });
@@ -2062,9 +2072,14 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
         '--options', '["A","B"]'], { cwd: root, timeout: 20000 }],
     ]);
   }
-  assert.deepEqual(phraseFrames, phraseCases.map(([, line]) => [
-    ['Вопрос', line, '', ...tail(0), hint], [line, 'Свой ответ', '', 'Esc к списку'],
-  ]));
+  assert.deepEqual(matrixFrames.slice(0, colored.length).map(frames => frames.map(frame => oscPairs(frame).map(([, target]) => target))), [
+    [[a, b], [a, b]], [[a, b], [a, b]], [[valid], [valid]], [[b, valid], [b, valid]],
+  ]);
+  for (const [index, [raw, expected]] of linkCases.entries()) {
+    assert.deepEqual(matrixFrames[index], [
+      ['Вопрос', ...expected, '', ...tail(0), hint], [...expected, 'Свой ответ', '', 'Esc к списку'],
+    ], JSON.stringify(raw));
+  }
   const phrase = open(phraseCases[2][0]);
   await settled();
   const phraseTarget = 'https://example.test/a(b)?q=a%2Fb#tail';

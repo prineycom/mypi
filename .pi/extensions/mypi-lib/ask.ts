@@ -133,7 +133,8 @@ function clean(text: string): string {
     .replace(/\t/g, '  ').replace(/[\x00-\x09\x0b-\x1f\x7f-\x9f]/g, '');
 }
 
-type QuestionPart = { text: string; link?: { raw: string; wire: string } };
+type QuestionLink = { targetFrom: number; targetTo: number; raw: string; wire: string };
+type QuestionPart = { from: number; to: number; text: string; link?: QuestionLink };
 
 function urlTarget(raw: string): string | undefined {
   if (raw.length > 8192 || /[\s\x00-\x1f\x7f-\x9f\\<>"`{}|\p{Cs}]|%(?![\da-f]{2})/iu.test(raw)) return;
@@ -157,147 +158,174 @@ function terminalTarget(raw: string): string | undefined {
   } catch { return; }
 }
 
-const urlClosers: Record<string, string> = { '(': ')', '[': ']', '{': '}', '<': '>', '"': '"', "'": "'", '“': '”', '‘': '’', '«': '»' };
-
-const urlQuote = /["'“‘«<]/u;
-const wordBreak = /[^\S\x00-\x09\x0b-\x1f\x7f-\x9f]/u;
-const linkSeparator = /[.,!?;:/…]/u;
-
-function wrappedUrlEnd(source: string, start: number, starts: Map<number, number>): number | undefined {
-  let round = 0, square = 0;
-  for (let end = start; end < source.length && !wordBreak.test(source[end]!); end++) {
-    const char = source[end];
-    if (round === 0 && square === 0 && (starts.get(end) ?? start) < start) return end;
-    if (char === '(') round++;
-    else if (char === '[') square++;
-    else if (char === ')' && round > 0) round--;
-    else if (char === ']' && square > 0) square--;
-  }
-}
-
-function bareUrl(raw: string): string {
-  let suffix = raw.length;
-  while (suffix && ')]},.!?;:'.includes(raw[suffix - 1]!)) suffix--;
-  let round = 0, square = 0;
-  for (let i = 0; i < raw.length; i++) {
-    if (raw[i] === '(') round++;
-    else if (raw[i] === '[') square++;
-    else if (raw[i] === ')') {
-      if (round) round--;
-      else if (i >= suffix) return raw.slice(0, i);
-    } else if (raw[i] === ']') {
-      if (square) square--;
-      else if (i >= suffix) return raw.slice(0, i);
+function controlEnd(source: string, from: number): number {
+  const code = source.charCodeAt(from);
+  const esc = code === 0x1b;
+  if (!esc && !(code < 0x20 || (code >= 0x7f && code <= 0x9f))) return from;
+  if (code === 0x09 || code === 0x0a || (code === 0x0d && source[from + 1] === '\n')) return from;
+  const command = esc ? source.charCodeAt(from + 1) + 0x40 : code;
+  let end = from + (esc ? 2 : 1);
+  if (command === 0x9d || command === 0x90 || command === 0x98 || command === 0x9e || command === 0x9f) {
+    while (end < source.length) {
+      if (source[end] === '\x9c' || (command === 0x9d && source[end] === '\x07')) return end + 1;
+      if (source.startsWith('\x1b\\', end)) return end + 2;
+      end++;
     }
+    return end;
   }
-  if (/[?#]/.test(raw)) return raw;
-  let end = raw.length;
-  while (end && '.,!'.includes(raw[end - 1]!)) end--;
-  return raw.slice(0, end);
-}
-
-function closingDelimiters(source: string) {
-  const starts = new Map<number, number>(), ends = new Map<number, number>();
-  const pending = new Map<string, number[]>();
-  const intrawordApostrophe = /(?<=[\p{L}\p{M}\p{N}\p{Pc}])['’](?=[\p{L}\p{M}\p{N}\p{Pc}])/uy;
-  const control = /[\x00-\x09\x0b-\x1f\x7f-\x9f]/u;
-  let boundary = true;
-  for (let i = 0; i < source.length; i++) {
-    const char = source[i]!;
-    if (/[\n\u2028\u2029]/u.test(char)) pending.clear();
-    else if (control.test(char)) { pending.delete("'"); pending.delete('’'); }
-    if (char === "'" || char === '’') {
-      intrawordApostrophe.lastIndex = i;
-      if (intrawordApostrophe.test(source) || control.test(source[i + 1] ?? '')) { boundary = false; continue; }
-    }
-    const start = pending.get(char)?.pop();
-    const closer = urlClosers[char];
-    const opening: boolean = closer !== undefined && (closer !== char || boundary);
-    if (start !== undefined) {
-      starts.set(i, start);
-      ends.set(start, i);
-    } else if (opening && closer !== undefined) {
-      const stack = pending.get(closer);
-      if (stack) stack.push(i);
-      else pending.set(closer, [i]);
-    }
-    boundary = start !== undefined || opening || wordBreak.test(char) || (boundary && (char === '\t' || linkSeparator.test(char)));
+  if (command === 0x9b) {
+    while (/[0-?]/.test(source[end] ?? '')) end++;
+    while (/[ -/]/.test(source[end] ?? '')) end++;
+    return end + Number(/[@-~]/.test(source[end] ?? ''));
   }
-  return { starts, ends };
+  if (!esc) return end;
+  end = from + 1;
+  while (/[ -/]/.test(source[end] ?? '')) end++;
+  return end + Number(/[0-~]/.test(source[end] ?? ''));
 }
 
 function questionParts(question: string): QuestionPart[] {
-  const source = question.replace(/\r\n/g, '\n').replace(
-    /(?:\x1b\]|\x9d)[\s\S]*?(?:\x07|\x1b\\|\x9c|$)|(?:\x1b[P^_X]|[\x90\x98\x9e\x9f])[\s\S]*?(?:\x1b\\|\x9c|$)|(?:\x1b\[|\x9b)[0-?]*[ -\/]*(?:[@-~]|[^\n\x1b\x90\x98\x9b\x9d-\x9f]*)|\x1b[ -\/]*[0-~]?/g, '\x00');
-  const parts: QuestionPart[] = [];
-  const addText = (raw: string) => {
-    const text = clean(raw);
-    if (text) parts.push({ text });
-  };
-  const wordEnd = new RegExp(wordBreak.source, 'gu');
-  const markdownOpen = /[\x00-\x09\x0b-\x1f\x7f-\x9f]*\(/y;
-  const endOfWord = (start: number) => {
-    wordEnd.lastIndex = start;
-    return wordEnd.exec(source)?.index ?? source.length;
-  };
-  const { starts, ends } = closingDelimiters(source);
-  const afterLink = (after: number, start: number) => {
-    while ((starts.get(after) ?? start) < start || linkSeparator.test(source[after] ?? '')) after++;
-    return urlClosers[source[after] ?? ''] ? after : endOfWord(after);
-  };
-  let from = 0, next = 0;
-  while (next < source.length) {
-    const token = next;
-    let start = token, labelEnd: number | undefined;
-    while (source[start] === '\t' || urlClosers[source[start] ?? '']) {
-      if (source[start] === '[') {
-        const close = ends.get(start);
-        if (close !== undefined) {
-          markdownOpen.lastIndex = close + 1;
-          if (markdownOpen.test(source)) { labelEnd = close; break; }
-        }
-      }
-      start++;
+  const controls = new Map<number, number>(), brackets = new Map<number, number>();
+  const square: number[] = [], round: number[] = [];
+  for (let i = 0; i < question.length;) {
+    const end = controlEnd(question, i);
+    if (end > i) { controls.set(i, end); i = end; continue; }
+    const char = question[i];
+    if (char === '[') square.push(i);
+    else if (char === '(') round.push(i);
+    else if (char === ']' || char === ')') {
+      const from = (char === ']' ? square : round).pop();
+      if (from !== undefined) brackets.set(from, i);
     }
-    if (labelEnd !== undefined) {
-      const targetStart = markdownOpen.lastIndex;
-      const targetEnd = ends.get(targetStart - 1);
-      if (targetEnd === undefined) {
-        let first = targetStart;
-        while (/[^\S\n\u2028\u2029]|[\x00-\x09\x0b-\x1f\x7f-\x9f]/u.test(source[first] ?? '')) first++;
-        next = endOfWord(first);
-        continue;
-      }
-      const label = source.slice(start + 1, labelEnd);
-      const text = clean(label);
-      const target = targetStart === labelEnd + 2 && text.trim() && !/[\[\]]/.test(label)
-        ? urlTarget(source.slice(targetStart, targetEnd)) : undefined;
-      const wire = target && terminalTarget(target);
-      if (target && wire) {
-        addText(source.slice(from, start));
-        parts.push({ text, link: { raw: target, wire } });
-        from = targetEnd + 1;
-        next = afterLink(from, start);
-      } else next = endOfWord(targetEnd + 1);
-      continue;
-    }
-    if (!/^https?:\/\//i.test(source.slice(start, start + 8))) {
-      const end = endOfWord(start);
-      next = end === start ? end + 1 : end;
-      continue;
-    }
-    const wrapped = wrappedUrlEnd(source, start, starts);
-    const end = wrapped ?? endOfWord(start);
-    const raw = source.slice(start, end);
-    const target = wrapped !== undefined ? urlTarget(raw) : urlQuote.test(source.slice(token, start)) ? undefined : urlTarget(bareUrl(raw));
-    const wire = target && terminalTarget(target);
-    next = wrapped === undefined ? end : wire ? afterLink(end, start) : endOfWord(end);
-    if (!target || !wire) continue;
-    addText(source.slice(from, start));
-    parts.push({ text: target, link: { raw: target, wire } });
-    from = start + target.length;
+    i++;
   }
-  addText(source.slice(from));
+  const wordBreak = (i: number) => /[^\S\x00-\x09\x0b-\x1f\x7f-\x9f]/u.test(question[i] ?? '') || question.startsWith('\r\n', i);
+  const lineBreak = (i: number) => /[\n\u2028\u2029]/u.test(question[i] ?? '') || question.startsWith('\r\n', i);
+  const opening = /[([<{«“‘"']/u, bracketClose = /[)\]]/u, quoteClose = /[>}»”’"']/u, separator = /[.,!?;:/…]/u;
+  const skipControls = (from: number) => {
+    let i = from;
+    while (controls.has(i)) i = controls.get(i)!;
+    return i;
+  };
+  const plainText = (from: number, to: number) => {
+    const text: string[] = [];
+    let start = from;
+    for (let i = from; i < to;) {
+      const end = controls.get(i);
+      if (end === undefined) { i++; continue; }
+      text.push(question.slice(start, i));
+      start = i = end;
+    }
+    text.push(question.slice(start, to));
+    return text.join('').replace(/\r\n/g, '\n').replaceAll('\t', '  ');
+  };
+  const markdownAt = (from: number) => {
+    const labelTo = question[from] === '[' ? brackets.get(from) : undefined;
+    if (labelTo === undefined) return;
+    let open = skipControls(labelTo + 1);
+    while (question[open] === '\t') open = skipControls(open + 1);
+    if (question[open] !== '(') return;
+    return { labelTo, targetFrom: open + 1, targetTo: brackets.get(open) };
+  };
+  const firstTargetWord = (from: number) => {
+    let i = skipControls(from);
+    while (!lineBreak(i) && (wordBreak(i) || question[i] === '\t')) i = skipControls(i + 1);
+    return i;
+  };
+  const skipWord = (from: number) => {
+    let i = from;
+    while (i < question.length && !wordBreak(i)) {
+      const end = controls.get(i);
+      if (end !== undefined) { i = end; continue; }
+      const markdown = markdownAt(i);
+      if (markdown) i = markdown.targetTo === undefined ? firstTargetWord(markdown.targetFrom) : markdown.targetTo + 1;
+      else i++;
+    }
+    return i;
+  };
+  const quoteEndsAt = (at: number) => {
+    let i = skipControls(at + 1);
+    while (separator.test(question[i] ?? '')) i = skipControls(i + 1);
+    const char = question[i] ?? '';
+    return i === question.length || wordBreak(i) || bracketClose.test(char) || quoteClose.test(char) || opening.test(char);
+  };
+  const afterClosed = (from: number) => {
+    let i = skipControls(from);
+    while (separator.test(question[i] ?? '') || bracketClose.test(question[i] ?? '') ||
+      (quoteClose.test(question[i] ?? '') && quoteEndsAt(i))) i = skipControls(i + 1);
+    return opening.test(question[i] ?? '') || question[i] === '\t' ? i : skipWord(i);
+  };
+  const linkAt = (targetFrom: number, targetTo: number): QuestionLink | undefined => {
+    const raw = urlTarget(question.slice(targetFrom, targetTo));
+    const wire = raw && terminalTarget(raw);
+    if (raw && wire) return { targetFrom, targetTo, raw, wire };
+  };
+  const balanced = (from: number, to: number) => {
+    const ends: number[] = [];
+    for (let i = from; i < to; i++) {
+      const char = question[i]!;
+      if (char === '(' || char === '[') {
+        const end = brackets.get(i);
+        if (end === undefined || end >= (ends.at(-1) ?? to)) return false;
+        ends.push(end);
+      } else if (bracketClose.test(char) && ends.pop() !== i) return false;
+    }
+    return ends.length === 0;
+  };
+  const parts: QuestionPart[] = [];
+  let plainFrom = 0;
+  const appendLink = (from: number, to: number, text: string, link: QuestionLink) => {
+    if (plainFrom < from) parts.push({ from: plainFrom, to: from, text: plainText(plainFrom, from) });
+    parts.push({ from, to, text, link });
+    plainFrom = to;
+  };
+  for (let next = 0; next < question.length;) {
+    if (wordBreak(next)) { next += question.startsWith('\r\n', next) ? 2 : 1; continue; }
+    let from = skipControls(next), markdown = markdownAt(from);
+    while (!markdown && (opening.test(question[from] ?? '') || question[from] === '\t')) {
+      from = skipControls(from + 1);
+      markdown = markdownAt(from);
+    }
+    if (markdown) {
+      const { labelTo, targetFrom, targetTo } = markdown;
+      if (targetTo === undefined) { next = skipWord(firstTargetWord(targetFrom)); continue; }
+      const to = targetTo + 1;
+      const text = plainText(from + 1, labelTo);
+      const link = targetFrom === labelTo + 2 && text.trim() && !/[\[\]]/.test(text) && balanced(targetFrom, targetTo)
+        ? linkAt(targetFrom, targetTo) : undefined;
+      if (link) appendLink(from, to, text, link);
+      next = link ? afterClosed(to) : skipWord(to);
+      continue;
+    }
+    if (!/^https?:\/\//i.test(question.slice(from, from + 8))) { next = skipWord(from); continue; }
+    const ends: number[] = [];
+    let to = from, broken = false, closed = false, hasQueryOrFragment = false;
+    while (to < question.length && !wordBreak(to)) {
+      const end = controls.get(to);
+      if (end !== undefined) { broken = true; to = end; continue; }
+      const char = question[to]!;
+      if (char === '(' || char === '[') {
+        if (markdownAt(to)) { broken = true; to = skipWord(to); break; }
+        const end = brackets.get(to);
+        if (end === undefined || end >= (ends.at(-1) ?? question.length)) broken = true;
+        else ends.push(end);
+      } else if (bracketClose.test(char)) {
+        if (ends.length === 0) { closed = true; break; }
+        if (ends.pop() !== to) broken = true;
+      } else if (ends.length === 0 && quoteClose.test(char) && quoteEndsAt(to)) {
+        closed = true;
+        break;
+      } else if (opening.test(char) && char !== "'" && char !== '"') broken = true;
+      hasQueryOrFragment ||= char === '?' || char === '#';
+      to++;
+    }
+    let targetTo = to;
+    if (!closed && !hasQueryOrFragment) while (targetTo > from && /[.,!]/.test(question[targetTo - 1]!)) targetTo--;
+    const link = !broken && ends.length === 0 ? linkAt(from, targetTo) : undefined;
+    if (link) appendLink(from, targetTo, link.raw, link);
+    next = closed ? (link ? afterClosed(to + 1) : skipWord(to)) : to;
+  }
+  if (plainFrom < question.length) parts.push({ from: plainFrom, to: question.length, text: plainText(plainFrom, question.length) });
   return parts;
 }
 
