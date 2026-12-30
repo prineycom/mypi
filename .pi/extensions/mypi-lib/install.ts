@@ -1,7 +1,9 @@
-import { chmodSync, existsSync, mkdirSync, rmSync, statSync, unlinkSync } from 'node:fs';
-import { join } from 'node:path';
-import { registerAsk } from './ask.js';
-import type { AskEvents, AskTool } from './ask.js';
+import { chmodSync, constants, existsSync, mkdirSync, rmSync, statSync, unlinkSync } from 'node:fs';
+import { mkdtemp, open, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { DraftCleanupError, registerAsk } from './ask.js';
+import type { AskEvents, AskTool, EditDraft } from './ask.js';
 import { completionSource, openCompletions, scopeCodes } from './open-completions.js';
 import type { CompletionItem, OpenCatalog } from './open-completions.js';
 
@@ -20,6 +22,7 @@ interface McpServer {
   description: string; exposure: string; toolExposure: Record<string, string>;
 }
 export interface ExtensionAPI {
+  getSettings(): { externalEditor?: string };
   registerMcpServer(name: string, server: McpServer): void;
   unregisterMcpServer(name: string): void;
   registerCommand(name: string, command: { description: string; handler: (args: string, ctx: ExtensionContext) => Promise<void>;
@@ -66,8 +69,39 @@ function scopeReference(key: string): string {
   return key === 'global' ? 'global' : 'org:' + key;
 }
 
+export async function editDraftFile(draft: string, signal: AbortSignal, configured: string | undefined, visual: string | undefined,
+  editor: string | undefined, run: (command: string, args: string[], signal: AbortSignal) => Promise<void>): Promise<string | undefined> {
+  signal.throwIfAborted();
+  const [command, ...args] = ([configured, visual, editor].find(value => value?.trim()) ?? 'nano').split(' ');
+  const original = Buffer.from(draft, 'utf8');
+  const directory = await mkdtemp(resolve(tmpdir(), 'mypi-editor-'));
+  try {
+    const path = join(directory, 'prompt.md');
+    await writeFile(path, original, { mode: 0o600, flag: 'wx', signal });
+    signal.throwIfAborted();
+    await run(command!, [...args, path], signal);
+    signal.throwIfAborted();
+    const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    try {
+      if (!(await file.stat()).isFile()) throw new Error('External editor did not leave a regular file');
+      const saved = await file.readFile({ signal });
+      signal.throwIfAborted();
+      if (saved.equals(original)) return undefined;
+      return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(saved).replace(/(?:\r\n|\n|\r)$/, '');
+    } finally {
+      await file.close();
+    }
+  } finally {
+    try {
+      await rm(directory, { recursive: true, force: true });
+    } catch {
+      throw new DraftCleanupError();
+    }
+  }
+}
+
 export function install(pi: ExtensionAPI, root: string, serve: ServeEvents, runtime: string | undefined, pid = process.pid,
-  runCli: RunCli = unavailable, now: () => number = Date.now): void {
+  runCli: RunCli = unavailable, now: () => number = Date.now, editDraft?: EditDraft): void {
   const server = join(root, 'dist/src/mcp/main.js');
   const cli = join(root, 'dist/src/cli/main.js');
   if (!existsSync(server) || !existsSync(cli)) throw new Error('mypi is not built. Run mise exec -- pnpm build in the engine checkout.');
@@ -352,5 +386,5 @@ export function install(pi: ExtensionAPI, root: string, serve: ServeEvents, runt
       return verdict.ask === false && typeof verdict.chosen === 'string' && typeof verdict.reason === 'string'
         ? { chosen: verdict.chosen, reason: verdict.reason } : undefined;
     })();
-  });
+  }, editDraft);
 }
