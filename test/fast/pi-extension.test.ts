@@ -1,13 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import type { TestContext } from 'node:test';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { CODEMODE_GUIDELINE, install, isEscape } from '../../.pi/extensions/mypi-lib/install.js';
+import { CODEMODE_GUIDELINE, editDraftFile, install, isEscape } from '../../.pi/extensions/mypi-lib/install.js';
 import type { RunCli } from '../../.pi/extensions/mypi-lib/install.js';
-import { cellWidth, wrapQuestion } from '../../.pi/extensions/mypi-lib/ask.js';
+import { cellWidth, DraftCleanupError, wrapQuestion } from '../../.pi/extensions/mypi-lib/ask.js';
 import { runtimeDir } from '../../.pi/extensions/mypi-lib/runtime-dir.js';
 import { childFrame, frame, parentFrame, peerFrame, startFrame } from '../../src/modules/events/public.js';
 import { pointerLine } from '../../src/shared/switch-pointer.js';
@@ -34,6 +34,7 @@ function stub() {
   const state = { id: 's1', key: 'global', idle: true, name: undefined as string | undefined, file: undefined as string | undefined, header: null as { parentSession?: string } | null, leaf: null as string | null,
     result: (_command: string, args: string[]): unknown => args[1] === 'session' ? registration() : { code: 0, killed: false, stdout: '', stderr: '' } };
   const api = {
+    getSettings() { return { externalEditor: 'configured -f' }; },
     on(name: string, handler: (event: any, ctx: any) => Promise<unknown> | unknown) { handlers.set(name, handler); },
     registerMcpServer(name: string, config: unknown) { servers.push({ name, config }); },
     unregisterMcpServer(name: string) { removed.push(name); },
@@ -718,14 +719,25 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
   assert.equal(cellWidth('𝌀'), 2);
   for (const line of wrapQuestion('🟢'.repeat(30), 40)) assert.ok(cellWidth(line) <= 40, line);
   const pi = stub();
-  install(pi.api, root, serve, undefined);
+  const ctrlG = '\x07', external = 'app.editor.external';
+  const pastedMarker = '[paste #1 +3 lines]', pastedText = 'Начало\n\nКонец';
+  const transfers: [string, AbortSignal][] = [];
+  const sigint = () => process.listeners('SIGINT');
+  let atEdit: ReturnType<typeof sigint> = [];
+  let edit = async (): Promise<string | undefined> => undefined;
+  install(pi.api, root, serve, undefined, undefined, undefined, undefined, async (draft, signal) => {
+    transfers.push([draft, signal]);
+    atEdit = sigint();
+    return edit();
+  });
   const tool = pi.tools.get('mypi_ask');
   const threeCellGrapheme = 'किः';
   const open = (question: string, rows = 20, columns = 40, mode = 'tui', answers: (string | number | undefined)[] = [], preAborted = false, options = ['A', 'B'],
-    sessionManager?: { getSessionFile(): string | undefined; getBranch?(): readonly unknown[] }, altBinding?: { id: string; key: string }) => {
+    sessionManager?: { getSessionFile(): string | undefined; getBranch?(): readonly unknown[] }, altBinding?: { id: string; key?: string }) => {
     const inputs: unknown[][] = [], selects: unknown[][] = [];
-    const seen: { opts?: unknown; renders: number; customs: number; finishes: number; reads: number; component?: any } =
-      { renders: 0, customs: 0, finishes: 0, reads: 0 };
+    const seen: { opts?: unknown; renders: number; customs: number; finishes: number; reads: number; lifecycle: string[]; component?: any;
+      sigint: ReturnType<typeof sigint>[]; failOn?: (phase: 'stop' | 'start' | 'full render' | 'finish') => void } =
+      { renders: 0, customs: 0, finishes: 0, reads: 0, lifecycle: [], sigint: [] };
     const controller = new AbortController();
     const terminal = { rows, columns };
     const editors: Editor[] = [];
@@ -741,6 +753,13 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
       constructor() { editors.push(this); }
       invalidate() {}
       getLines() { return this.text.split('\n'); }
+      getExpandedText() { return this.text.replaceAll(pastedMarker, pastedText); }
+      replacements = 0;
+      setText(text: string) {
+        this.replacements++;
+        this.text = text.replace(/\r\n?/g, '\n').replaceAll('\t', '    ');
+        this.cursor = this.text.length;
+      }
       render(width: number) {
         assert.ok(!this.text.includes(threeCellGrapheme) || width >= 4, `editor rendered a three-cell grapheme at width ${width}`);
         this.frames.push({ width, focused: this.focused });
@@ -767,7 +786,7 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
           this.verticalWidths.push(this.frames.at(-1)?.width ?? 81);
           return;
         }
-        if (data === 'tui.input.tab' || data === 'tui.select.confirm' || data === '\x1bm' || data === '\x03') return;
+        if (data === 'tui.input.tab' || data === 'tui.select.confirm' || data === '\x1bm' || data === '\x1b[109;3u' || data === '\x03' || data === ctrlG) return;
         const text = data.startsWith('\x1b[200~') && data.endsWith('\x1b[201~') ? data.slice(6, -6).replaceAll('\t', '    ')
           : data === 'tui.input.newLine' ? '\n' : data;
         this.text = this.text.slice(0, this.cursor) + text + this.text.slice(this.cursor);
@@ -783,12 +802,16 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
       custom(factory: any, opts: unknown) {
         seen.customs++;
         seen.opts = opts;
-        const tui = { terminal, requestRender() { seen.renders++; } };
+        const tui = { terminal,
+          stop() { seen.lifecycle.push('stop'); seen.sigint.push(sigint()); seen.failOn?.('stop'); },
+          start() { seen.lifecycle.push('start'); seen.sigint.push(sigint()); seen.failOn?.('start'); },
+          requestRender(force?: boolean) { seen.renders++; if (force) { seen.lifecycle.push('full render'); seen.failOn?.('full render'); } } };
         return new Promise(resolve => {
           seen.component = factory(tui, { fg: (_color: string, text: string) => text, bold: (text: string) => text },
-            { matches: (data: string, id: string) => data === id ||
-              (data === altBinding?.key && id === altBinding.id) ||
-              (data === '\x03' && id === 'tui.select.cancel') }, (value: unknown) => { seen.finishes++; resolve(value); });
+            { matches: (data: string, id: string) => id === external ? data === (altBinding?.id === external ? altBinding.key : ctrlG)
+                || (altBinding?.id === external && altBinding.key === '\x1bm' && data === '\x1b[109;3u')
+              : data === id || (data === altBinding?.key && id === altBinding.id) || (data === ctrlG && id === 'tui.altScreen.searchNext') ||
+              (data === '\x03' && id === 'tui.select.cancel') }, (value: unknown) => { seen.finishes++; seen.failOn?.('finish'); resolve(value); });
         });
       },
       async input(...args: unknown[]) { inputs.push(args); return answers.shift(); },
@@ -1211,6 +1234,296 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
   await pi.start('startup');
   const original = pi.state.result;
   pi.state.result = (command, args) => args[1] === 'ask' ? { code: 0, killed: false, stdout: '{"ask":true}\n', stderr: '' } : original(command, args);
+  const beforeTransfer = pi.calls.length;
+  const transfer = open('Q?', 20, 40, 'tui', [], false, undefined, messageBranch);
+  await settled();
+  transfer.seen.component.focused = true;
+  startDraft(transfer);
+  transfer.keys(`# Отчёт\n\n${pastedMarker}\n`);
+  const transferEditor = transfer.editors[0]!;
+  const expandedDraft = '# Отчёт\n\nНачало\n\nКонец\n';
+  const revised = '# Отчёт\n\n    Только лог\n\n';
+  assert.ok(transfer.render().includes(pastedMarker));
+  const terminalCycle = ['stop', 'start', 'full render'];
+  const beforeEdit = sigint();
+  const assertEditListeners = (seen: typeof transfer.seen, ...during: ReturnType<typeof sigint>[]) => {
+    const [stop, start] = seen.sigint.slice(-2);
+    assert.ok(stop);
+    assert.equal(stop.length, beforeEdit.length + 1, 'expected a temporary SIGINT listener at tui.stop');
+    assert.deepEqual(stop.slice(0, -1), beforeEdit);
+    for (const snapshot of [...during, start]) assert.deepEqual(snapshot, stop);
+    assert.deepEqual(sigint(), beforeEdit);
+  };
+  const editorWarning = 'Сбой редактора · текст не изменён';
+  const revisedSave = '# Отчёт\r\n\r\n\tТолько лог\r\n\r\n';
+  let atLaunch: unknown;
+  edit = async () => {
+    atLaunch = [transfer.seen.lifecycle.slice(), transferEditor.focused];
+    return revisedSave;
+  };
+  transfer.keys(ctrlG);
+  await settled();
+  assert.deepEqual(transfers.slice(), [[expandedDraft, transfer.controller.signal]]);
+  assert.deepEqual(atLaunch, [['stop'], false]);
+  assert.equal(transferEditor.text, revised);
+  assert.equal(transferEditor.cursor, revised.length);
+  assert.equal(transferEditor.replacements, 1);
+  assert.equal(transferEditor.focused, true);
+  assert.deepEqual(transfer.seen.lifecycle, terminalCycle);
+  assertEditListeners(transfer.seen, atEdit);
+  transfer.keys('tui.editor.cursorLeft', 'tui.editor.cursorLeft');
+  const position = transferEditor.cursor;
+  const unsafe = ['\x1b[31m', '\x9b31m', '\x00', '\x7f'];
+  for (const [reply, failed] of [[async () => revised, false],
+    [async () => revisedSave, false], [async () => undefined, false],
+    [async () => { throw new Error('sensitive editor detail'); }, true],
+    ...unsafe.map(control => [async () => `${control}saved log detail`, true] as const)] as const) {
+    const before = transfer.seen.lifecycle.length;
+    edit = reply;
+    transfer.keys(ctrlG);
+    await settled();
+    assert.deepEqual(transfers.at(-1), [revised, transfer.controller.signal]);
+    assert.equal(transferEditor.text, revised);
+    assert.equal(transferEditor.cursor, position);
+    assert.equal(transferEditor.replacements, 1);
+    assert.equal(transferEditor.focused, true);
+    assert.deepEqual(transfer.seen.lifecycle.slice(before), terminalCycle);
+    assertEditListeners(transfer.seen, atEdit);
+    const frame = transfer.render();
+    assert.equal(frame.includes(editorWarning), failed);
+    const rendered = frame.join('\n').replaceAll(transfer.marker, '');
+    for (const secret of ['sensitive editor detail', 'saved log detail', ...unsafe]) assert.ok(!rendered.includes(secret));
+    assert.equal(transfer.seen.finishes, 0);
+    assert.deepEqual(transfer.emits(), [pair[0]]);
+    assert.deepEqual(pi.calls.slice(beforeTransfer).map(call => (call[1] as string[]).slice(1, 3)), [['ask', 'check']]);
+  }
+  transfer.keys('!');
+  assert.equal(transferEditor.text, '# Отчёт\n\n    Только лог!\n\n');
+  assert.ok(!transfer.render().includes(editorWarning));
+  edit = async () => '';
+  transfer.keys(ctrlG);
+  await settled();
+  assert.equal(transfers.length, 6 + unsafe.length);
+  assert.equal(transferEditor.text, '');
+  assert.equal(transferEditor.cursor, 0);
+  assert.equal(transferEditor.replacements, 2);
+  assert.equal(transferEditor.focused, true);
+  transfer.keys('tui.input.submit');
+  assert.deepEqual(transfer.editors, [transferEditor]);
+  assert.equal(transfer.seen.customs, 1);
+  assert.equal(transfer.seen.finishes, 0);
+  assert.deepEqual(transfer.emits(), [pair[0]]);
+  assert.deepEqual(transfer.inputs, []);
+  assert.deepEqual(transfer.selects, []);
+  transfer.keys('\x1b', escape);
+  assert.deepEqual((await transfer.result).details, { answer: null, cancelled: true });
+  assert.deepEqual(transfer.emits(), pair);
+  assert.deepEqual(pi.calls.slice(beforeTransfer).map(call => (call[1] as string[]).slice(1, 3)), [['ask', 'check']]);
+  edit = async () => undefined;
+
+  const beforeHandoff = pi.calls.length;
+  const handoff = open('Q?', 20, 40, 'tui', [], false, undefined, messageBranch);
+  await settled();
+  handoff.seen.component.focused = true;
+  const beforeLaunch = transfers.length;
+  handoff.keys(ctrlG, tab, ctrlG);
+  assert.equal(handoff.render()[0], 'Последнее сообщение агента');
+  assert.equal(transfers.length, beforeLaunch);
+  handoff.keys(escape);
+  startDraft(handoff);
+  const handoffEditor = handoff.editors[0]!;
+  const paste = '\x1b[200~# Черновик\n\nДо\x07После\x1b[201~';
+  handoff.keys(paste, tab, 'tui.input.newLine');
+  assert.deepEqual(handoffEditor.events, [paste, tab, 'tui.input.newLine']);
+  assert.equal(transfers.length, beforeLaunch);
+  const submit = handoffEditor.onSubmit!;
+  let save!: (text: string) => void;
+  edit = () => new Promise(resolve => { save = resolve; });
+  const originalDraft = '# Черновик\n\nДо\x07После\n';
+  handoff.keys(ctrlG, ctrlG, 'tui.input.submit', '\x1b', '\x1bm', 'x');
+  submit('not an answer');
+  assert.deepEqual(transfers.slice(beforeLaunch), [[originalDraft, handoff.controller.signal]]);
+  assert.deepEqual(handoffEditor.events, [paste, tab, 'tui.input.newLine']);
+  assert.equal(handoffEditor.text, originalDraft);
+  assert.equal(handoff.seen.finishes, 0);
+  assert.deepEqual(handoff.emits(), [pair[0]]);
+  assert.deepEqual(handoff.seen.lifecycle, ['stop']);
+  const handoffPending = sigint();
+  const edited = '# Отчёт\n\nТолько лог';
+  save(edited);
+  await settled();
+  assert.deepEqual(handoff.seen.lifecycle, terminalCycle);
+  assertEditListeners(handoff.seen, atEdit, handoffPending);
+  assert.equal(handoffEditor.focused, true);
+  assert.equal(handoffEditor.text, edited);
+  handoff.keys('tui.editor.cursorLeft');
+  assert.ok(handoff.render().includes(`Только ло${handoff.marker}г`));
+  assert.deepEqual(handoffEditor.frames.at(-1), { width: 40, focused: true });
+  for (const [readerKey, width] of [['\x1bm', 34], ['\x1b[109;3u', 30]] as const) {
+    handoff.keys(readerKey);
+    assert.equal(handoff.render()[0], 'Последнее сообщение агента');
+    handoff.terminal.rows = 8;
+    handoff.terminal.columns = width;
+    within(handoff.render(), 6, width);
+    assert.equal(handoff.render()[0], 'Последнее сообщение агента');
+    handoff.keys(escape);
+    const frame = handoff.render();
+    within(frame.map(line => line.replaceAll(handoff.marker, '')), 6, width);
+    assert.ok(frame.includes(`Только ло${handoff.marker}г`));
+    assert.deepEqual(handoffEditor.frames.at(-1), { width, focused: true });
+  }
+  assert.deepEqual(handoff.editors, [handoffEditor]);
+  assert.equal(handoff.seen.reads, 1);
+  assert.equal(handoff.seen.customs, 1);
+  assert.deepEqual(handoff.emits(), [pair[0]]);
+  handoff.keys('!');
+  assert.ok(handoff.render().includes(`Только ло!${handoff.marker}г`));
+  assert.equal(handoff.seen.finishes, 0);
+  handoff.keys('tui.input.submit');
+  submit('duplicate');
+  const handoffAnswer = { answer: '# Отчёт\n\nТолько ло!г', custom: true };
+  assert.deepEqual(await handoff.result, { details: handoffAnswer, content: [{ type: 'text', text: JSON.stringify(handoffAnswer) }] });
+  assert.equal(handoff.seen.finishes, 1);
+  assert.deepEqual(handoff.emits(), pair);
+  const askCalls = () => pi.calls.slice(beforeHandoff).map(call => (call[1] as string[]).slice(1, 3));
+  assert.deepEqual(askCalls(), [['ask', 'check'], ['journal', 'add']]);
+  assert.equal(JSON.parse((pi.calls.at(-1)![1] as string[])[6]!).chosen, handoffAnswer.answer);
+
+  const interrupted = open('Q?', 20, 40, 'tui', [], false, undefined, messageBranch);
+  await settled();
+  interrupted.seen.component.focused = true;
+  startDraft(interrupted);
+  interrupted.keys('Черновик', ctrlG);
+  const interruptedEditor = interrupted.editors[0]!;
+  const lateSubmit = interruptedEditor.onSubmit!;
+  interrupted.controller.abort();
+  interrupted.keys(ctrlG, 'tui.input.submit', '\x1b');
+  lateSubmit('not an answer');
+  await settled();
+  assert.equal(interrupted.seen.finishes, 0);
+  assert.deepEqual(interrupted.emits(), [pair[0]]);
+  assert.deepEqual(interrupted.seen.lifecycle, ['stop']);
+  assert.deepEqual(transfers.at(-1), ['Черновик', interrupted.controller.signal]);
+  const interruptedPending = sigint();
+  save('not to be applied');
+  assert.deepEqual((await interrupted.result).details, { answer: null, cancelled: true });
+  assertEditListeners(interrupted.seen, atEdit, interruptedPending);
+  interrupted.keys(enter, 'tui.input.submit');
+  lateSubmit('still not an answer');
+  assert.equal(interruptedEditor.text, 'Черновик');
+  assert.equal(interruptedEditor.replacements, 0);
+  assert.equal(interruptedEditor.focused, false);
+  assert.equal(interrupted.seen.finishes, 1);
+  assert.deepEqual(interrupted.seen.lifecycle, terminalCycle);
+  assert.deepEqual(interrupted.emits(), pair);
+  assert.deepEqual(askCalls(), [['ask', 'check'], ['journal', 'add'], ['ask', 'check']]);
+
+  const cleanupMessage = 'mypi_ask could not remove the temporary draft';
+  const cleanupWarning = 'Не удалось удалить временный файл';
+  for (const [abort, failedCleanup] of [[true, true], [false, true], [true, false]] as const) {
+    const before = pi.calls.length;
+    const panel = open('Q?', 20, 40, 'tui', [], false, undefined, messageBranch);
+    const outcome = panel.result.then((value: unknown) => ({ value }), (error: unknown) => ({ error }));
+    await settled();
+    panel.seen.component.focused = true;
+    startDraft(panel);
+    panel.keys('Original draft', 'tui.editor.cursorLeft');
+    const field = panel.editors[0]!;
+    const position = field.cursor;
+    let fail!: (error: Error) => void;
+    edit = () => new Promise((_resolve, reject) => { fail = reject; });
+    let lifecycleAtFinish: string[] | undefined;
+    panel.seen.failOn = phase => { if (phase === 'finish') lifecycleAtFinish = panel.seen.lifecycle.slice(); };
+    panel.keys(ctrlG);
+    if (abort) panel.controller.abort();
+    assert.equal(panel.seen.finishes, 0);
+    assert.deepEqual(panel.emits(), [pair[0]]);
+    assert.deepEqual(panel.seen.lifecycle, ['stop']);
+    const pending = sigint();
+    const cause = new Error('private draft and path');
+    const failure = failedCleanup ? Object.assign(new DraftCleanupError(), { cause }) : new Error(cleanupMessage, { cause });
+    fail(failure);
+    await settled();
+    assert.deepEqual(panel.seen.lifecycle, terminalCycle);
+    assertEditListeners(panel.seen, atEdit, pending);
+    assert.equal(field.text, 'Original draft');
+    assert.equal(field.cursor, position);
+    assert.equal(field.replacements, 0);
+    assert.deepEqual(panel.editors, [field]);
+    if (!abort) {
+      assert.equal(panel.seen.finishes, 0);
+      assert.deepEqual(panel.emits(), [pair[0]]);
+      const frame = panel.render();
+      assert.ok(frame.includes(cleanupWarning));
+      assert.ok(!frame.join('\n').includes(cause.message));
+      assert.ok(frame.includes(`Original draf${panel.marker}t`));
+      panel.keys('!');
+      assert.equal(field.text, 'Original draf!t');
+      assert.ok(!panel.render().includes(cleanupWarning));
+      panel.keys('\x1b', escape);
+    }
+    const result = await outcome;
+    if (abort && failedCleanup) {
+      assert.deepEqual(result, { error: new DraftCleanupError() });
+      assert.deepEqual(lifecycleAtFinish, terminalCycle);
+    } else {
+      const details = { answer: null, cancelled: true };
+      assert.deepEqual(result, { value: { details, content: [{ type: 'text', text: JSON.stringify(details) }] } });
+    }
+    const renders = panel.seen.renders;
+    panel.keys('tui.input.submit', ctrlG, '\x1b');
+    field.onSubmit!('Late answer');
+    panel.controller.abort();
+    assert.equal(panel.seen.renders, renders);
+    assert.equal(panel.seen.finishes, 1);
+    assert.deepEqual(panel.emits(), pair);
+    assert.deepEqual(pi.calls.slice(before).map(call => (call[1] as string[]).slice(1, 3)), [['ask', 'check']]);
+  }
+
+  for (const [failAt, finishThrows] of [['stop', false], ['start', false], ['full render', true]] as const) {
+    const before = pi.calls.length;
+    const panel = open('Q?', 20, 40, 'tui', [], false, undefined, messageBranch);
+    let failure: unknown;
+    void panel.result.catch((error: unknown) => { failure = error; });
+    await settled();
+    panel.seen.component.focused = true;
+    startDraft(panel);
+    panel.keys('Original draft', 'tui.editor.cursorLeft');
+    const field = panel.editors[0]!;
+    const position = field.cursor;
+    panel.seen.failOn = phase => {
+      if (phase === failAt || (finishThrows && phase === 'finish')) throw new Error(field.text);
+    };
+    const beforeLaunch = transfers.length;
+    edit = async () => 'Saved replacement';
+    panel.keys(ctrlG);
+    await settled();
+    assert.deepEqual(panel.seen.lifecycle, failAt === 'start' ? ['stop', 'start'] : terminalCycle);
+    assert.equal(field.text, 'Original draft');
+    assert.equal(field.replacements, 0);
+    assert.equal(field.cursor, position);
+    if (failAt === 'stop') {
+      assertEditListeners(panel.seen);
+      assert.equal(transfers.length, beforeLaunch);
+      assert.equal(panel.seen.finishes, 0);
+      assert.ok(panel.render().includes(editorWarning));
+      panel.keys('\x1b', escape);
+      assert.deepEqual((await panel.result).details, { answer: null, cancelled: true });
+    } else {
+      assertEditListeners(panel.seen, atEdit);
+      assert.equal(panel.seen.finishes, 1);
+      assert.ok(failure instanceof Error);
+      assert.equal(failure.message, 'mypi_ask could not restore the terminal after external editing');
+    }
+    panel.keys('tui.input.submit', ctrlG, '\x1b');
+    field.onSubmit!('Late answer');
+    panel.controller.abort();
+    assert.equal(panel.seen.finishes, 1);
+    assert.deepEqual(panel.emits(), pair);
+    assert.deepEqual(pi.calls.slice(before).map(call => (call[1] as string[]).slice(1, 3)), [['ask', 'check']]);
+  }
+  edit = async () => undefined;
+
   const matching = ['Пример', 'Свой ответ'];
   const rpcLabels = ['Пример (рекомендую)', 'Свой ответ (вариант 2)', choices[2], choices[3]];
   const custom = 'Первый.\n\n| Второй.';
@@ -1476,8 +1789,7 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
   assert.deepEqual(draft.emits(), pair);
 
   for (const [manager, binding, key] of [[undefined, undefined, altM], [messageBranch, 'tui.editor.cursorLeft', altM],
-    [messageBranch, 'tui.editor.cursorLeft', csiAltM], [messageBranch, 'tui.altScreen.halfPageUp', altM],
-    [messageBranch, 'app.editor.external', altM]] as const) {
+    [messageBranch, 'tui.editor.cursorLeft', csiAltM], [messageBranch, 'tui.altScreen.halfPageUp', altM]] as const) {
     const before = pi.calls.length;
     const panel = open('Q?', 20, 40, 'tui', [], false, undefined, manager, binding ? { id: binding, key } : undefined);
     await settled();
@@ -1493,6 +1805,55 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
     panel.keys(enter, fieldEscape, escape);
     assert.deepEqual((await panel.result).details, { answer: null, cancelled: true });
     assert.deepEqual(pi.calls.slice(before).map(call => (call[1] as string[]).slice(1, 3)), [['ask', 'check']]);
+  }
+
+  const remapped = open('Q?', 20, 40, 'tui', [], false, undefined, messageBranch, { id: external, key: altM });
+  await settled();
+  remapped.seen.component.focused = true;
+  startDraft(remapped);
+  const beforeRemap = transfers.length;
+  remapped.keys('AB', ctrlG, altM);
+  await settled();
+  remapped.keys(csiAltM);
+  await settled();
+  assert.deepEqual(transfers.slice(beforeRemap), [['AB', remapped.controller.signal], ['AB', remapped.controller.signal]]);
+  assert.deepEqual(remapped.editors[0]!.events, ['AB', ctrlG]);
+  assert.ok(remapped.render().includes(`AB${remapped.marker}`));
+  assert.ok(!remapped.render().some(line => line.includes('Alt+M')));
+  remapped.keys(fieldEscape, escape);
+  assert.deepEqual((await remapped.result).details, { answer: null, cancelled: true });
+
+  for (const [key, hasExpandedText] of [[undefined, true], [ctrlG, false], ['tui.input.submit', true]] as const) {
+    const before: number = transfers.length;
+    const panel = open('Q?', 20, 40, 'tui', [], false, undefined, messageBranch, { id: external, ...(key === undefined ? {} : { key }) });
+    await settled();
+    startDraft(panel);
+    const field = panel.editors[0]!;
+    panel.keys('AB');
+    if (!hasExpandedText) {
+      Object.defineProperty(field, 'getExpandedText', { value: undefined });
+      panel.keys('tui.editor.cursorLeft');
+    }
+    assert.ok(!panel.render().includes(editorWarning));
+    const renders = panel.seen.renders;
+    panel.keys(key ?? ctrlG);
+    if (!hasExpandedText) {
+      assert.ok(panel.render().includes(editorWarning), 'expected an editor warning before the next input');
+      assert.equal(panel.seen.renders, renders + 1);
+      assert.equal(field.text, 'AB');
+      assert.equal(field.cursor, 1);
+      assert.equal(field.replacements, 0);
+      assert.equal(panel.seen.finishes, 0);
+    }
+    panel.keys('C');
+    await settled();
+    assert.equal(transfers.length - before, Number(key === 'tui.input.submit'));
+    if (key !== 'tui.input.submit') assert.deepEqual(panel.seen.lifecycle, []);
+    assert.equal(field.text, !hasExpandedText ? 'ACB' : key === 'tui.input.submit' ? 'AB' : 'ABC');
+    assert.ok(!panel.render().includes(editorWarning));
+    assert.equal(panel.seen.finishes, 0);
+    panel.keys(fieldEscape, escape);
+    assert.deepEqual((await panel.result).details, { answer: null, cancelled: true });
   }
 
   for (const read of [false, true]) {
@@ -1525,6 +1886,54 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
   assert.equal(abortedReading.seen.finishes, 1);
   assert.deepEqual(abortedReading.emits(), pair);
   assert.deepEqual(pi.calls.slice(beforeAbort).map(call => (call[1] as string[]).slice(1, 3)), [['ask', 'check']]);
+});
+
+test('pi extension external editor preserves unchanged draft bytes and cleans up its private file', async () => {
+  const draft = '# Отчёт\n\n\tЧерновик\n\n';
+  const changed = '# Новый отчёт\r\n\r\n  Только лог\r\n\r\n';
+  const settings = stub().api as { getSettings(): { externalEditor: string } };
+  for (const { configured, visual, editor, command, flags = [], change, expected, error, abort = false } of [
+    { configured: settings.getSettings().externalEditor, visual: 'visual', editor: 'editor', command: 'configured', flags: ['-f'] },
+    { configured: ' ', visual: 'visual', editor: 'editor', command: 'visual', change: (path: string) => {
+      writeFileSync(path + '.new', changed);
+      renameSync(path + '.new', path);
+    }, expected: '# Новый отчёт\r\n\r\n  Только лог\r\n' },
+    { visual: '', editor: 'editor -f', command: 'editor', flags: ['-f'], change: (path: string) => writeFileSync(path, ''), expected: '' },
+    { command: 'nano', change: (path: string) => { writeFileSync(path, changed); throw new Error('editor failed'); }, error: /editor failed/ },
+    { command: 'nano', abort: true, change: (path: string) => writeFileSync(path, changed), error: { name: 'AbortError' } },
+    { command: 'nano', change: (path: string) => rmSync(path), error: { code: 'ENOENT' } },
+    { command: 'nano', change: (path: string) => {
+      renameSync(path, path + '.old');
+      symlinkSync(path + '.old', path);
+    }, error: { code: 'ELOOP' } },
+    { command: 'nano', change: (path: string) => { rmSync(path); mkdirSync(path); }, error: /regular file/ },
+    { command: 'nano', change: (path: string) => writeFileSync(path, Buffer.from([0xff])), error: { code: 'ERR_ENCODING_INVALID_ENCODED_DATA' } },
+  ]) {
+    const controller = new AbortController();
+    let path: string | undefined;
+    let launches = 0;
+    const result = editDraftFile(draft, controller.signal, configured, visual, editor, async (program, args, signal) => {
+      launches++;
+      path = args.at(-1);
+      assert.ok(path !== undefined && isAbsolute(path));
+      assert.equal(program, command);
+      assert.deepEqual(args, [...flags, join(dirname(path), 'prompt.md')]);
+      assert.equal(signal, controller.signal);
+      assert.equal(statSync(dirname(path)).mode & 0o777, 0o700);
+      assert.equal(statSync(path).mode & 0o777, 0o600);
+      assert.deepEqual(readFileSync(path), Buffer.from(draft, 'utf8'));
+      change?.(path);
+      if (abort) controller.abort();
+    });
+    if (error) await assert.rejects(result, error);
+    else assert.equal(await result, expected);
+    assert.equal(launches, 1, `expected exactly one launch for ${command}`);
+    assert.ok(path !== undefined);
+    assert.equal(existsSync(path), false);
+    assert.equal(existsSync(dirname(path)), false);
+  }
+  await assert.rejects(editDraftFile(draft, AbortSignal.abort(), undefined, undefined, undefined,
+    async () => assert.fail('launched after abort')), { name: 'AbortError' });
 });
 
 test('pi extension /open suggests keys of the session\'s project from the CLI', async () => {
