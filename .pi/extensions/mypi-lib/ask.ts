@@ -352,7 +352,7 @@ function lastAssistantText(branch: readonly unknown[], toolCallId: string): stri
   return undefined;
 }
 
-type QuestionCell = { text: string; width: number; link?: QuestionPart };
+type QuestionCell = { text: string; width: number; link?: QuestionLink };
 
 function chop(cells: QuestionCell[], width: number): QuestionCell[][] {
   const chunks: QuestionCell[][] = [];
@@ -414,7 +414,7 @@ function questionCells(parts: QuestionPart[], visibleWidth: AskEditorHost['visib
   for (const { segment: text, index } of graphemes.segment(parts.map(part => part.text).join(''))) {
     if (text === '\n') { lines.push([]); continue; }
     while (index >= end) end += parts[++part]!.text.length;
-    const link = parts[part]!.link && index + text.length <= end ? parts[part] : undefined;
+    const link = index + text.length <= end ? parts[part]!.link : undefined;
     lines.at(-1)!.push({ text, width: visibleWidth(text), ...(link ? { link } : {}) });
   }
   return lines;
@@ -423,9 +423,9 @@ function questionCells(parts: QuestionPart[], visibleWidth: AskEditorHost['visib
 function renderQuestionLine(line: QuestionCell[], width: number, hyperlinks: boolean): string {
   if (width < 1) return '';
   if (line.some(cell => cell.width > width)) return '…';
-  let out = '', text = '', visible = false, active: QuestionPart | undefined;
+  let out = '', text = '', visible = false, active: QuestionLink | undefined;
   const flush = () => {
-    out += active?.link && visible ? `\x1b]8;;${active.link.wire}\x07${text}\x1b]8;;\x07` : text;
+    out += active && visible ? `\x1b]8;;${active.wire}\x07${text}\x1b]8;;\x07` : text;
   };
   for (const cell of line) {
     const link = hyperlinks ? cell.link : undefined;

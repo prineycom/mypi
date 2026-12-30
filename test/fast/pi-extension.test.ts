@@ -733,7 +733,7 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
   const tool = pi.tools.get('mypi_ask');
   const threeCellGrapheme = 'किः';
   const open = (question: string, rows = 20, columns = 40, mode = 'tui', answers: (string | number | undefined)[] = [], preAborted = false, options = ['A', 'B'],
-    sessionManager?: { getSessionFile(): string | undefined; getBranch?(): readonly unknown[] }, altBinding?: { id: string; key?: string }, hyperlinks = true) => {
+    sessionManager?: { getSessionFile(): string | undefined; getBranch?(): readonly unknown[] }, altBinding?: { id: string; key?: string }, hyperlinks: boolean | 'missing' = true) => {
     const inputs: unknown[][] = [], selects: unknown[][] = [];
     const seen: { opts?: unknown; renders: number; customs: number; finishes: number; reads: number; lifecycle: string[]; component?: any;
       sigint: ReturnType<typeof sigint>[]; failOn?: (phase: 'stop' | 'start' | 'full render' | 'finish') => void } =
@@ -793,7 +793,7 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
         this.cursor += text.length;
       }
     }
-    const askEditorHost = { Editor, CURSOR_MARKER: marker, getCapabilities: () => ({ hyperlinks }),
+    const askEditorHost = { Editor, CURSOR_MARKER: marker, ...(hyperlinks === 'missing' ? {} : { getCapabilities: () => ({ hyperlinks }) }),
       visibleWidth: (grapheme: string) => grapheme === threeCellGrapheme ? 3 : cellWidth(grapheme),
       matchesKey: (data: string, key: string) => key === 'escape' ? data === '\x1b' : key === 'alt+m' && (data === '\x1bm' || data === '\x1b[109;3u') };
     const ctx = { hasUI: true, mode, askEditorHost, sessionManager: sessionManager && {
@@ -990,10 +990,14 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
     ['([[Сводка](https://bad.test/\x07path)]/[Скрыто](https://hidden.test/)) «https://b.test/b»',
       '([[Сводка](https://bad.test/path)]/[Скрыто](https://hidden.test/)) «\x1b]8;;https://b.test/b\x07https://b.test/b\x1b]8;;\x07»'],
   ] as const;
-  const fallback = open(longUrl, 20, 40, 'tui', [], false, undefined, undefined, undefined, false);
-  assert.deepEqual(fallback.render(), ['Вопрос', 'https://example.test/0123456789012345678', '?q=a%2Fb&n=2#tail', '', ...tail(0), hint]);
-  fallback.keys('tui.select.cancel');
-  assert.deepEqual((await fallback.result).details, { answer: null, cancelled: true });
+  for (const hyperlinks of [false, 'missing'] as const) {
+    const fallback = open(longUrl, 20, 40, 'tui', [], false, undefined, undefined, undefined, hyperlinks);
+    assert.deepEqual(fallback.render(), ['Вопрос', 'https://example.test/0123456789012345678', '?q=a%2Fb&n=2#tail', '', ...tail(0), hint]);
+    fallback.keys('tui.select.up', 'tui.select.confirm');
+    assert.deepEqual(fallback.render(), ['https://example.test/0123456789012345678', '?q=a%2Fb&n=2#tail', 'Свой ответ', '', 'Esc к списку']);
+    fallback.keys('\x1b', 'tui.select.cancel');
+    assert.deepEqual((await fallback.result).details, { answer: null, cancelled: true });
+  }
   const oversized = open('https://example.test/' + 'x'.repeat(8192), 8);
   assert.deepEqual(oversized.render(), ['https://example.test/xxxxxxxxxxxxxxxxxxx', ...tail(0), hint + ' · ↓']);
   oversized.keys('tui.select.cancel');
@@ -1938,7 +1942,7 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
   linkedDraft.keys('tui.select.down', tab);
   assert.deepEqual(linkedDraft.render(), [messageTitle, 'https://reader.test/', messageHint]);
   linkedDraft.keys(escape);
-  assert.deepEqual(linkedDraft.render().slice(-5), [...linkTail(1), contextHint]);
+  assert.deepEqual(linkedDraft.render(), [...list40.slice(0, -5), ...linkTail(1), contextHint]);
   linkedDraft.terminal.rows = 8;
   const list40x8 = linkedDraft.render();
   linkedWithin(list40x8, 6, 40, 0, question40.slice(0, 1), plain40.slice(0, 1));
@@ -1972,7 +1976,28 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
   const linkedEditor = linkedDraft.editors[0]!;
   const editorLine = `https://draft.test${linkedDraft.marker}/`;
   const draftHint = 'Esc к списку · Alt+M агент';
-  assert.deepEqual(linkedDraft.render(), [...question40, 'Свой ответ', editorLine, draftHint]);
+  const draft40 = [...question40, 'Свой ответ', editorLine, draftHint];
+  const originalDraft40 = linkedDraft.render();
+  assert.deepEqual(originalDraft40, draft40);
+  for (const invalidate of [false, true]) {
+    linkedDraft.terminal.rows = 4;
+    if (invalidate) linkedDraft.seen.component.invalidate();
+    const hidden = linkedDraft.render();
+    assert.deepEqual(hidden, [editorLine, draftHint]);
+    assert.equal(hidden.join('\n').split(linkedDraft.marker).length - 1, 1);
+    assert.ok(hidden.every(line => !line.includes('\x1b]8;')));
+    linkedDraft.terminal.rows = 20;
+    if (invalidate) linkedDraft.seen.component.invalidate();
+    assert.deepEqual(linkedDraft.render(), draft40);
+    assert.deepEqual(originalDraft40, draft40);
+    assert.deepEqual(linkedDraft.editors, [linkedEditor]);
+    assert.equal(linkedEditor.text, draftUrl);
+    assert.equal(linkedEditor.cursor, draftUrl.length - 1);
+    assert.equal(linkedEditor.focused, true);
+  }
+  assert.equal(linkedDraft.seen.finishes, 0);
+  assert.deepEqual(linkedDraft.emits(), [pair[0]]);
+  assert.deepEqual(pi.calls.slice(linksFrom), [linkedCheck]);
   linkedDraft.keys(altM);
   assert.equal(linkedEditor.focused, false);
   linkedDraft.terminal.columns = 24;
@@ -2014,7 +2039,7 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
   assert.equal(linkedDraft.seen.finishes, 1);
   assert.deepEqual(linkedDraft.emits(), pair);
 
-  for (const action of ['choose', 'cancel', 'abort', 'rpc']) {
+  for (const action of ['choose', 'cancel', 'abort', 'rpc', 'explain']) {
     const before = pi.calls.length;
     const panel = open(linkedQuestion, 20, 40, action === 'rpc' ? 'rpc' : 'tui', [], false, linkOptions, linkBranch);
     await settled();
@@ -2022,14 +2047,27 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
       assert.deepEqual(panel.selects, [[linkedQuestion, [choices[0], linkOptions[1], ...choices.slice(2)], { signal: panel.controller.signal }]]);
       assert.equal(panel.seen.customs, 0);
     } else if (action === 'choose') panel.keys('tui.select.down', enter);
+    else if (action === 'explain') panel.keys('tui.select.down', 'tui.select.down', enter);
     else if (action === 'cancel') panel.keys(escape);
     else panel.controller.abort();
-    const details = action === 'choose' ? { answer: linkOptions[1]!, custom: false } : { answer: null, cancelled: true };
+    const details = action === 'choose' ? { answer: linkOptions[1]!, custom: false }
+      : action === 'explain' ? { answer: null, explain: true } : { answer: null, cancelled: true };
     assert.deepEqual(await panel.result, { details, content: [{ type: 'text', text: JSON.stringify(details) }] });
     assert.deepEqual(pi.calls.slice(before), action === 'choose' ? [linkedCheck, linkDecision(linkOptions[1]!)] : [linkedCheck]);
     assert.equal(panel.seen.finishes, Number(action !== 'rpc'));
     assert.deepEqual(panel.emits(), pair);
   }
+  const reaskFrom = pi.calls.length;
+  const reask = open(linkedQuestion, 20, 40, 'tui', [], false, linkOptions, linkBranch);
+  await settled();
+  assert.deepEqual(reask.render(), list40);
+  assert.equal(reask.seen.finishes, 0);
+  assert.deepEqual(reask.emits(), [pair[0]]);
+  reask.keys(escape);
+  assert.deepEqual((await reask.result).details, { answer: null, cancelled: true });
+  assert.deepEqual(pi.calls.slice(reaskFrom), []);
+  assert.equal(reask.seen.finishes, 1);
+  assert.deepEqual(reask.emits(), pair);
   const a = 'https://a.test/a', b = 'https://b.test/b', valid = 'https://valid.test/';
   const colored = [
     [`See ‘the teams’ report ${a}’/«${b}»?`, [`See ‘the teams’ report ${span(a, a)}’/«${span(b, b)}»?`]],
@@ -2039,6 +2077,7 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
   ] as const;
   const linkCases: (readonly [string, readonly string[], number?, number?])[] = [
     ...colored,
+    [`[A](${a})\u0301 [B](${b})`, [`A\u0301 ${span(b, 'B')}`]],
     [`[[See https://label.test/](https://bad.test/%ZZ)] ${valid}`, [`[[See https://label.test/](https://bad.test/%ZZ)] ${span(valid, valid)}`]],
     [`[[See https://label.test/](${b})] ${valid}`, [`[${span(b, 'See https://label.test/')}] ${span(valid, valid)}`]],
     [`См. (полный отчёт за месяц https://[::1]/a(b)?q=a%2Fb#tail?)…`,
