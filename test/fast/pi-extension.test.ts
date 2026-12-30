@@ -2335,6 +2335,67 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
   assert.deepEqual(multiTyped.emits(), pair);
   assert.deepEqual(pi.calls.slice(typedBefore), [multiCheck(multiQuestion, attachments), journal(multiQuestion, attachments, ownText)]);
 
+  for (const abortEdit of [false, true]) {
+    const before = pi.calls.length;
+    const beforeTransfer = transfers.length;
+    const check = multiCheck(multiQuestion, attachments);
+    const panel = open(multiQuestion, 20, 40, 'tui', [], false, attachments, messageBranch, undefined, true);
+    await settled();
+    panel.seen.component.focused = true;
+    panel.keys(downOption, downOption, ' ', upOption, ' ', upOption);
+    startDraft(panel);
+    const field = panel.editors[0]!;
+    const submit = field.onSubmit!;
+    const draft = 'Мой черновик';
+    const savedDraft = 'Исправленный\nчерновик';
+    let save!: (text: string) => void;
+    edit = () => new Promise(resolve => { save = resolve; });
+    let lifecycleAtFinish: string[] | undefined;
+    panel.seen.failOn = phase => { if (phase === 'finish') lifecycleAtFinish = panel.seen.lifecycle.slice(); };
+    panel.keys(draft, ctrlG);
+    assert.deepEqual(transfers.slice(beforeTransfer), [[draft, panel.controller.signal]]);
+    assert.deepEqual(panel.seen.lifecycle, ['stop']);
+    assert.equal(field.focused, false);
+    const pending = sigint();
+    if (abortEdit) panel.controller.abort();
+    panel.keys(' ', enter, 'tui.input.submit', fieldEscape, ctrlG);
+    submit('Поздний ответ');
+    await settled();
+    assert.equal(panel.seen.finishes, 0);
+    assert.deepEqual(panel.seen.lifecycle, ['stop']);
+    assert.deepEqual(panel.emits(), [pair[0]]);
+    assert.deepEqual(pi.calls.slice(before), [check]);
+    save(savedDraft);
+    await settled();
+    assert.deepEqual(panel.seen.lifecycle, terminalCycle);
+    assertEditListeners(panel.seen, atEdit, pending);
+    assert.deepEqual(panel.editors, [field]);
+    assert.equal(panel.seen.customs, 1);
+    assert.equal(field.text, abortEdit ? draft : savedDraft);
+    assert.equal(field.replacements, Number(!abortEdit));
+    assert.equal(field.focused, !abortEdit);
+    if (!abortEdit) {
+      assert.equal(field.cursor, savedDraft.length);
+      assert.ok(panel.render().includes(`черновик${panel.marker}`));
+      panel.keys(fieldEscape);
+      submit('Черновик не отправляется из списка');
+      assert.deepEqual(panel.render().slice(-6, -1), tail(4, attachmentRows));
+      assert.equal(panel.seen.finishes, 0);
+      assert.deepEqual(panel.emits(), [pair[0]]);
+      assert.deepEqual(pi.calls.slice(before), [check]);
+      panel.keys(downOption, enter);
+    }
+    panel.keys(' ', enter, 'tui.input.submit', ctrlG);
+    submit('Поздний ответ');
+    const details = abortEdit ? { answer: null, cancelled: true } : attachmentDetails;
+    assert.equal(panel.seen.finishes, 1);
+    assert.deepEqual(await panel.result, { details, content: [{ type: 'text', text: JSON.stringify(details) }] });
+    assert.deepEqual(lifecycleAtFinish, terminalCycle);
+    assert.deepEqual(panel.emits(), pair);
+    assert.deepEqual(pi.calls.slice(before), abortEdit ? [check] : [check, journal(multiQuestion, attachments, '["Снимок","Лог"]')]);
+  }
+  edit = async () => undefined;
+
   const normalCheck = pi.state.result;
   let verdict = { code: 1, killed: false, stdout: '', stderr: 'failed' };
   pi.state.result = (command, args) => args[1] === 'ask' ? verdict : normalCheck(command, args);
