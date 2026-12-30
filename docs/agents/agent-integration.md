@@ -52,9 +52,10 @@ Read when: starting, configuring or diagnosing Claude Code or Pi in this checkou
   same view if that binding is free; in the draft Tab belongs to the editor. If there is
   no such text, neither view nor reading shortcut is available. The view opens in the
   same panel at the first line. Use ↑/↓ to scroll by one line or PgUp/PgDn by one page.
-  Enter does not answer in this view. Escape returns to where reading started: the same
-  option and question scroll position, or the draft with its text, cursor and focus
-  restored even after resizing. Reading does not scroll the question.
+  Enter does not answer in this view. Pi's selection cancel binding (Escape by default)
+  returns to where reading started: the same option and question scroll position, or the
+  draft with its text, cursor and focus restored even after resizing. Reading does not
+  scroll the question.
   The first option is marked «(рекомендую)», followed by the other choices, «Не понимаю
   вопрос — поясни», and «Свой ответ» last. Only the last row opens Pi's multiline editor
   in the panel, even if an ordinary option has the same label. Draft text wraps to fit
@@ -76,33 +77,35 @@ Read when: starting, configuring or diagnosing Claude Code or Pi in this checkou
   context when the binding is free. Only an explicit submit in the field sends the answer.
   Submission trims outer whitespace and keeps internal line breaks; blank input leaves
   the editor open. Escape from the editor returns to the list without answering;
-  Escape from the list cancels the question.
-  Omit `multiSelect` or pass `false` for single choice: Enter on an ordinary option
-  submits it. Outside the panel, single choice uses a select and a separate input for
-  «Свой ответ». When labels collide, only the display of the conflicting ordinary
-  options is qualified with ` (вариант N)`; the result uses the original option text.
-  Cancelling either dialog or submitting blank text in that separate input cancels the
-  question.
+  the list's cancellation key (Escape by default) cancels the question.
+  Omit `multiSelect` or pass `false` for single choice: the confirmation key (Enter by
+  default) submits the current option. Outside the panel, single choice uses a select
+  and a separate input for «Свой ответ». When labels collide, only the display of the
+  conflicting ordinary options is qualified with ` (вариант N)`; the result uses the
+  original option text. Cancelling either dialog or submitting blank text in that
+  separate input cancels the question.
   Use `multiSelect: true` only for compatible options in the Pi TUI, not for approvals.
   Nothing is marked initially, including the recommendation. The `›` shows the current
   row; Space toggles its `[ ]` / `[x]` mark on ordinary options only. The confirmation
   key (Enter by default) on an ordinary row submits the nonempty set in option order,
   without adding the current row or merging duplicate labels. If marking or opening the
-  reader leaves no usable configured confirmation key, a free Enter confirms. If marking
-  leaves no usable configured cancellation key, a free Escape or, failing that, a free
-  Ctrl+C cancels from the list. Explicitly disabled actions stay disabled.
-  An empty set leaves the question open. Reading, resizing and returning from the draft
-  keep the marks; Space in the draft types a space. The two action rows
-  have no marks: «Не понимаю вопрос — поясни» requests an explanation, and a submitted
-  «Свой ответ» replaces the whole set with the typed answer.
+  reader leaves no usable configured confirmation key, the list uses a free Enter or,
+  if Enter is taken, the first free letter from `a` to `z`. The hint shows which key to
+  use. If marking leaves no usable configured cancellation key, a free Escape or,
+  failing that, a free Ctrl+C cancels from the list. Explicitly disabled actions stay
+  disabled. An empty set leaves the question open. Reading, resizing, editing the draft
+  externally and returning to the list keep the marks; Space in the draft types a space.
+  The two action rows have no marks: «Не понимаю вопрос — поясни» requests an
+  explanation, and a submitted «Свой ответ» replaces the whole set with the typed answer.
   It returns `{answers,custom:false}` for manually marked options and `{answer,custom}`
   for a single or typed answer. «Не понимаю вопрос — поясни» returns
   `{"answer":null,"explain":true}`; the agent rephrases just the question in plain words,
   keeping the original options, order and `multiSelect` setting. Cancelling returns
-  `{"answer":null,"cancelled":true}`. Without a UI the tool returns an error with
-  `{"answer":null,"error":"no-ui"}` before the question check. If an explicit multi-select
-  still needs an answer after the check but the Pi TUI panel is unavailable, the error is
-  `{"answer":null,"error":"multi-select-unsupported"}` before any dialog or waiting signal.
+  `{"answer":null,"cancelled":true}` and the agent stops. Without a UI the tool
+  returns an error with `{"answer":null,"error":"no-ui"}` before the question check.
+  If an explicit multi-select still needs an answer after the check but the Pi TUI panel
+  is unavailable, the error is `{"answer":null,"error":"multi-select-unsupported"}`
+  before any dialog or waiting signal.
   While a question is open (the panel or the select and «Свой ответ» input) the tool emits
   `herdr:blocked` `{active:true,label:"mypi_ask"}` on the Pi extension event bus (`pi.events`)
   and `{active:false}` when the question ends, however it ends; Herdr's Pi extension shows
