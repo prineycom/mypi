@@ -46,16 +46,18 @@ Read when: starting, configuring or diagnosing Claude Code or Pi in this checkou
   terminals the panel drops spacing and the heading first; if not all options fit, ↑/↓
   move through the list and keep the selected option in view, even when nothing else fits.
   The conversation stays above the panel; the list does not repeat the assistant's message.
-  Tab from the list opens the visible text before the tool call in the current assistant
-  message. If there is none, it opens the latest earlier assistant message with visible
-  text on the current branch. Tool output does not count. Alt+M from the draft opens the
-  same view if that binding is free; in the draft Tab belongs to the editor. If there is
-  no such text, neither view nor reading shortcut is available. The view opens in the
-  same panel at the first line. Use ↑/↓ to scroll by one line or PgUp/PgDn by one page.
-  Enter does not answer in this view. Pi's selection cancel binding (Escape by default)
-  returns to where reading started: the same option and question scroll position, or the
-  draft with its text, cursor and focus restored even after resizing. Reading does not
-  scroll the question.
+  Tab is the default shortcut from the list to the visible text before the tool call in
+  the current assistant message. If there is none, the reader shows the latest earlier
+  assistant message with visible text on the current branch. Tool output does not count.
+  Alt+M from the draft opens the same view if that binding is free; in the draft Tab
+  belongs to the editor. If there is no such text, neither view nor reading shortcut is
+  available. The view opens in the same panel at the first line. By default, ↑/↓ scroll
+  by one line and PgUp/PgDn by one page. Nothing in the reader submits an answer. Pi's
+  selection cancel binding (Escape by default) returns to where reading started: the
+  same option and question scroll position, or the draft with its text, cursor and
+  focus restored even after resizing. In multi-select the reader shows the available
+  scrolling and return bindings and cannot open without a return binding. Reading does
+  not scroll the question.
   The first option is marked «(рекомендую)», followed by the other choices, «Не понимаю
   вопрос — поясни», and «Свой ответ» last. Only the last row opens Pi's multiline editor
   in the panel, even if an ordinary option has the same label. Draft text wraps to fit
@@ -86,17 +88,21 @@ Read when: starting, configuring or diagnosing Claude Code or Pi in this checkou
   separate input cancels the question.
   Use `multiSelect: true` only for compatible options in the Pi TUI, not for approvals.
   Nothing is marked initially, including the recommendation. The `›` shows the current
-  row; Space toggles its `[ ]` / `[x]` mark on ordinary options only. The confirmation
-  key (Enter by default) on an ordinary row submits the nonempty set in option order,
-  without adding the current row or merging duplicate labels. If marking or opening the
-  reader leaves no usable configured confirmation key, the list uses a free Enter or,
-  if Enter is taken, the first free letter from `a` to `z`. The hint shows which key to
-  use. If marking leaves no usable configured cancellation key, a free Escape or,
-  failing that, a free Ctrl+C cancels from the list. Explicitly disabled actions stay
-  disabled. An empty set leaves the question open. Reading, resizing, editing the draft
+  row. The hint shows the key that toggles `[ ]` / `[x]` on ordinary options: Space if
+  free, otherwise the first free key of `x` and `v`. If all three are assigned to other
+  list actions, marking is unavailable. Movement and question scrolling take priority,
+  then cancellation, then confirmation and reading. If the same input matches both
+  confirmation and reading, it opens the reader only when a separate configured
+  confirmation key works. If the reader's list binding (Tab by default) is enabled but
+  taken, free Alt+M can open it instead. Disabled list actions stay disabled; no extra
+  confirmation or cancellation keys are added.
+  The configured confirmation key (Enter by default) on an ordinary row submits the
+  nonempty set in option order without adding the current row or merging duplicate
+  labels. An empty set leaves the question open. Reading, resizing, editing the draft
   externally and returning to the list keep the marks; Space in the draft types a space.
-  The two action rows have no marks: «Не понимаю вопрос — поясни» requests an
-  explanation, and a submitted «Свой ответ» replaces the whole set with the typed answer.
+  The two action rows have no marks: confirm «Не понимаю вопрос — поясни» to request an
+  explanation, or confirm «Свой ответ» to open the draft. Submitting the draft replaces
+  the whole set with the typed answer.
   It returns `{answers,custom:false}` for manually marked options and `{answer,custom}`
   for a single or typed answer. «Не понимаю вопрос — поясни» returns
   `{"answer":null,"explain":true}`; the agent rephrases just the question in plain words,
