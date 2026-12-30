@@ -2706,6 +2706,66 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
     }
   });
 
+  await t.test('both reader origins require a safe return under the active host map', async t => {
+    for (const [chord, search, shared, fullscreen, back, intercepted] of [
+      ['ctrl+shift+1', 'ctrl+!', '\x1b[49:33;6u', true, 'f8', 'search'],
+      ['ctrl+shift+1', undefined, '\x1b[49::100;6u', false, undefined, 'debug'],
+      ['alt+shift+4', 'alt++', '\x1b[52:43:107;4u', false, 'alt+shift+4', undefined],
+      ['alt+shift+4', 'alt++', '\x1b[52:43:107;4u', true, undefined, 'search'],
+    ] as const) {
+      const before = pi.calls.length;
+      const panel = openWithConfirm(['enter'], true, {
+        [escape]: back === 'f8' ? [chord, back] : [chord],
+        'tui.altScreen.search': search ? [search] : [],
+        ...(search === 'alt++' ? { [downOption]: [search] } : {}),
+      }, true, fullscreen);
+      abortAfter(t, panel);
+      await settled();
+      panel.keys(' ');
+      const list = panel.render(80);
+      assert.ok(list.includes('› [x] A (рекомендую)'));
+      assert.ok(!list.at(-1)!.includes(chord));
+      if (back) assert.match(list.at(-1)!, /Tab/);
+      else assert.doesNotMatch(list.at(-1)!, /Tab|Alt\+M/);
+      panel.keys('\t');
+      if (back) {
+        const reader = panel.render(80);
+        assert.equal(reader[0], messageTitle);
+        assert.ok(reader.at(-1)!.includes(`${back} к списку`));
+        panel.keys(shared);
+        if (intercepted) {
+          assert.deepEqual(panel.render(80), reader);
+          panel.keys('\x1b[49;6u');
+        }
+      } else panel.keys(shared);
+      assert.deepEqual(panel.render(80), list);
+      waitingRemap(panel, before);
+      panel.keys('\x1b[A', '\r', 'AB');
+      assert.equal(panel.editors.length, 1);
+      const draft = panel.render(80);
+      if (back) assert.match(draft.at(-1)!, /Alt\+M агент/);
+      else assert.doesNotMatch(draft.at(-1)!, /Alt\+M/);
+      panel.keys(csiAltM);
+      if (back) {
+        const reader = panel.render(80);
+        assert.equal(reader[0], messageTitle);
+        assert.ok(reader.at(-1)!.includes(`${back} к полю`));
+        panel.keys(shared);
+        if (intercepted) {
+          assert.deepEqual(panel.render(80), reader);
+          panel.keys('\x1b[19~');
+        }
+      } else panel.keys(shared);
+      assert.deepEqual(panel.render(80), draft);
+      assert.deepEqual(panel.editors[0]!.events, back ? ['AB'] : ['AB', csiAltM]);
+      assert.deepEqual(panel.searchEvents, intercepted === 'search' ? [shared, shared] : []);
+      assert.deepEqual(panel.debugEvents, intercepted === 'debug' ? [shared, shared] : []);
+      waitingRemap(panel, before);
+      panel.keys('tui.input.submit');
+      await finishedRemap(panel, before, { answer: 'AB', custom: true }, [checkRemap, journal('Q?', askOptions, 'AB')]);
+    }
+  });
+
   await t.test('the draft reader cannot open when Pi has disabled its return', async t => {
     const before = pi.calls.length;
     const panel = openWithConfirm(['enter'], true, { [escape]: [] });
