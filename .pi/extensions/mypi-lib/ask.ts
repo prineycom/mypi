@@ -200,6 +200,7 @@ function questionParts(question: string): QuestionPart[] {
     i++;
   }
   const wordBreak = (i: number) => /[^\S\x00-\x09\x0b-\x1f\x7f-\x9f]/u.test(question[i] ?? '') || question.startsWith('\r\n', i);
+  const fragmentBreak = (i: number) => question[i] === '\t' || wordBreak(i);
   const lineBreak = (i: number) => /[\n\u2028\u2029]/u.test(question[i] ?? '') || question.startsWith('\r\n', i);
   const opening = /[([<{«“‘"']/u, bracketClose = /[)\]]/u, quoteClose = /[>}»”’"']/u, separator = /[.,!?;:/…]/u;
   const skipControls = (from: number) => {
@@ -243,17 +244,25 @@ function questionParts(question: string): QuestionPart[] {
     }
     return i;
   };
+  const skipProse = (from: number) => {
+    let i = skipControls(from);
+    while (i < question.length && !fragmentBreak(i)) {
+      if (markdownAt(i)) return skipWord(i);
+      i = skipControls(i + 1);
+    }
+    return i;
+  };
   const quoteEndsAt = (at: number) => {
-    let i = skipControls(at + 1);
-    while (separator.test(question[i] ?? '')) i = skipControls(i + 1);
+    const i = skipControls(at + 1);
     const char = question[i] ?? '';
-    return i === question.length || wordBreak(i) || bracketClose.test(char) || quoteClose.test(char) || opening.test(char);
+    return i === question.length || fragmentBreak(i) || separator.test(char) ||
+      bracketClose.test(char) || quoteClose.test(char) || opening.test(char);
   };
   const afterClosed = (from: number) => {
     let i = skipControls(from);
     while (separator.test(question[i] ?? '') || bracketClose.test(question[i] ?? '') ||
       (quoteClose.test(question[i] ?? '') && quoteEndsAt(i))) i = skipControls(i + 1);
-    return opening.test(question[i] ?? '') || question[i] === '\t' ? i : skipWord(i);
+    return opening.test(question[i] ?? '') ? i : skipProse(i);
   };
   const linkAt = (targetFrom: number, targetTo: number): QuestionLink | undefined => {
     const raw = urlTarget(question.slice(targetFrom, targetTo));
@@ -280,7 +289,7 @@ function questionParts(question: string): QuestionPart[] {
     plainFrom = to;
   };
   for (let next = 0; next < question.length;) {
-    if (wordBreak(next)) { next += question.startsWith('\r\n', next) ? 2 : 1; continue; }
+    if (fragmentBreak(next)) { next += question.startsWith('\r\n', next) ? 2 : 1; continue; }
     let from = skipControls(next), markdown = markdownAt(from);
     while (!markdown && (opening.test(question[from] ?? '') || question[from] === '\t')) {
       from = skipControls(from + 1);
@@ -297,7 +306,7 @@ function questionParts(question: string): QuestionPart[] {
       next = link ? afterClosed(to) : skipWord(to);
       continue;
     }
-    if (!/^https?:\/\//i.test(question.slice(from, from + 8))) { next = skipWord(from); continue; }
+    if (!/^https?:\/\//i.test(question.slice(from, from + 8))) { next = skipProse(from); continue; }
     const ends: number[] = [];
     let to = from, broken = false, closed = false, hasQueryOrFragment = false;
     while (to < question.length && !wordBreak(to)) {

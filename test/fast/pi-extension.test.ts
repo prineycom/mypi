@@ -2092,6 +2092,10 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
     [boundaries, boundaryLines],
     ...structural,
     ...phraseCases.map(([raw, line]) => [raw, [line]] as const),
+    [[`«${a}»,далее`, `Отчёт:\t[Сводка](${a})`, `«${a}»\t«${b}»`, `«${a}»,далее\t[Сводка](${b})`, 'Конец\t'].join('\n'), [
+      `«${span(a, a)}»,далее`, `Отчёт: ${span(a, 'Сводка')}`, `«${span(a, a)}» «${span(b, b)}»`,
+      `«${span(a, a)}»,далее ${span(b, 'Сводка')}`, 'Конец',
+    ]],
   ];
   const matrixFrames = [];
   for (const [raw, , width = 96, rows = 20] of linkCases) {
