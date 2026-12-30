@@ -294,17 +294,16 @@ function askComponent(question: string, list: string[], multiSelect: boolean, as
     ['pageUp', 'tui.select.pageUp'], ['pageDown', 'tui.select.pageDown'],
   ] as const;
   const reader = project(readerBindings.map(([action, id]) => binding(action, id)), matches => matches[0]);
-  const readerKeys = readerBindings.map(([action]) => reader.keysFor(action)[0]);
-  const readerBack = readerKeys[0] === undefined ? undefined
-    : keyLabel(readerKeys[0]) === 'Escape' ? 'Esc' : keyLabel(readerKeys[0]);
-  const readerDirections = readerKeys.slice(1, 3).flatMap((key, i) => {
+  const readerBack = reader.keysFor('back').map(keyLabel).map(label => label === 'Escape' ? 'Esc' : label);
+  const readerKeys = readerBindings.slice(1).map(([action]) => reader.keysFor(action)[0]);
+  const readerDirections = readerKeys.slice(0, 2).flatMap((key, i) => {
     const [standard, arrow] = i === 0 ? ['up', '↑'] : ['down', '↓'];
     return key === undefined ? [] : [key === standard ? arrow : keyLabel(key) + arrow];
   });
   const readerArrows = readerDirections.join(readerDirections.every(hint => hint.length === 1) ? '' : ' ');
-  const readerPages = readerKeys.slice(3).filter(key => key !== undefined).map(keyLabel).join('/');
+  const readerPages = readerKeys.slice(2).filter(key => key !== undefined).map(keyLabel).join('/');
   const canRead = (data: string) => assistantText !== undefined && delivered(data) && !KEYBINDINGS.some(id => kb.matches(data, id));
-  const listCanRead = multiSelect && assistantText !== undefined && readerBack !== undefined && kb.getKeys(tab).length > 0;
+  const listCanRead = multiSelect && assistantText !== undefined && readerBack.length > 0 && kb.getKeys(tab).length > 0;
   const listBindings = [
     ['up', 'tui.select.up'], ['down', 'tui.select.down'],
     ['questionBack', 'tui.editor.cursorLeft'], ['questionBack', 'tui.select.pageUp'],
@@ -320,7 +319,7 @@ function askComponent(question: string, list: string[], multiSelect: boolean, as
     const matches = matchesFor(data);
     return !matches.includes('read') && resolveListAction(matches, listCanRead, false) === 'confirm';
   });
-  const canReadDraft = (data: string) => (!multiSelect || readerBack !== undefined) && canRead(data);
+  const canReadDraft = (data: string) => (!multiSelect || readerBack.length > 0) && canRead(data);
   const altM = '\x1b[109;3u', legacyAltM = '\x1bm';
   const draftReader = canReadDraft(altM) && (multiSelect
     ? host.matchesKey(altM, 'alt+m') && (!host.matchesKey(legacyAltM, 'alt+m') || canReadDraft(legacyAltM))
@@ -496,10 +495,12 @@ function askComponent(question: string, list: string[], multiSelect: boolean, as
           out.push(...lines.slice(messageOffset, messageOffset + messageWin).map(line => fit(line, width)));
           if (hint) {
             if (multiSelect) {
-              const back = readerBack && `${readerBack} ${editing ? 'к полю' : 'к списку'}`;
-              const full = [[readerArrows, readerPages].filter(Boolean).join(' '), back].filter(Boolean).join(' · ');
-              const compact = [readerArrows, back].filter(Boolean).join(' · ');
-              out.push(dim([full, compact, back, readerBack].find(text => text !== undefined && cellWidth(text) <= width) ?? ''));
+              const scroll = [readerArrows, readerPages].filter(Boolean).join(' ');
+              const hints = readerBack.flatMap(key => {
+                const back = `${key} ${editing ? 'к полю' : 'к списку'}`;
+                return [[scroll, back].filter(Boolean).join(' · '), [readerArrows, back].filter(Boolean).join(' · '), back];
+              });
+              out.push(dim([...hints, ...readerBack].find(text => cellWidth(text) <= width) ?? ''));
             } else {
               const back = editing ? 'Esc к полю' : 'Esc к списку';
               const full = `↑↓ PgUp/PgDn · ${back}`;

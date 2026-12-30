@@ -856,6 +856,7 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
         case 'left': return data === '\x1b[D';
         case 'pageup': return data === '\x1b[5~';
         case 'pagedown': return data === '\x1b[6~';
+        case 'ctrl+shift+pagedown': return data === '\x1b[6;6~';
         case 'alt+m': return (!kitty && data === '\x1bm') || data === '\x1b[109;3u';
         case 'alt+p': return (!kitty && data === '\x1bp') || data === '\x1b[112;3u';
         case 'alt+up': return data === '\x1bp' || data === '\x1b[1;3A';
@@ -2205,9 +2206,23 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
   assert.deepEqual(pi.calls.slice(fromMulti), [multiCheck(multiQuestion, attachments)]);
   assert.deepEqual(multi.emits(), [pair[0]]);
   assert.equal(multi.seen.finishes, 0);
-  multi.keys(enter);
   const attachmentDetails = { answers: ['Снимок', 'Лог'], custom: false };
-  assert.deepEqual(await multi.result, { details: attachmentDetails, content: [{ type: 'text', text: JSON.stringify(attachmentDetails) }] });
+  const journalResult = pi.state.result;
+  let rejectedJournal = 0;
+  pi.state.result = (command, args) => {
+    if (args[1] === 'journal' && args[2] === 'add') {
+      rejectedJournal++;
+      throw new Error('journal unavailable');
+    }
+    return journalResult(command, args);
+  };
+  try {
+    multi.keys(enter);
+    assert.deepEqual(await multi.result, { details: attachmentDetails, content: [{ type: 'text', text: JSON.stringify(attachmentDetails) }] });
+  } finally {
+    pi.state.result = journalResult;
+  }
+  assert.equal(rejectedJournal, 1);
   assert.deepEqual(multi.inputs, []);
   assert.deepEqual(multi.selects, []);
   assert.equal(multi.seen.finishes, 1);
@@ -2498,7 +2513,7 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
     const before = pi.calls.length;
     const check = multiCheck(question, attachments);
     const panel = open(question, 8, 40, 'tui', [], false, attachments, messageBranch, undefined, true, {
-      [enter]: ['space', 'ctrl+i'], [escape]: ['r'], [upOption]: [], [downOption]: ['j'], [pageDown]: ['f'],
+      [enter]: ['space', 'ctrl+i'], [escape]: ['ctrl+shift+pageDown', 'r'], [upOption]: [], [downOption]: ['j'], [pageDown]: ['f'],
     });
     abortAfter(t, panel);
     await settled();
@@ -2510,13 +2525,19 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
     panel.keys('\t');
     const reader = panel.render();
     assert.deepEqual(reader.slice(0, -1), [messageTitle, ...messageLines.slice(0, 4)]);
-    assert.match(reader.at(-1)!, /j↓.*f.*r к списку/);
+    assert.match(reader.at(-1)!, /j↓.*f.*ctrl\+shift\+pageDown к списку/);
     assert.doesNotMatch(reader.at(-1)!, /Esc|↑↓/);
     panel.keys('\x1b', '\x1b[A', '\x1b[B', '\x1b[6~', ' ', 'x', '\x1b[13u');
     assert.deepEqual(panel.render(), reader);
     panel.keys('j', 'f');
     assert.deepEqual(panel.render().slice(1, -1), messageLines.slice(5, 9));
     waitingRemap(panel, before, [check]);
+    panel.keys('\x1b[6;6~');
+    assert.deepEqual(panel.render(), list);
+    panel.keys('\t');
+    const narrowReader = panel.render(17);
+    assert.ok(narrowReader.every(line => cellWidth(line) <= 17));
+    assert.match(narrowReader.at(-1)!, /r к списку/);
     panel.keys('r');
     assert.deepEqual(panel.render(), list);
     panel.keys('j', 'j', 'j', ' ');
@@ -2532,6 +2553,9 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
     assert.ok(fieldReader.every(line => cellWidth(line) <= 24));
     assert.match(fieldReader.at(-1)!, /r к полю/);
     assert.doesNotMatch(fieldReader.at(-1)!, /Esc/);
+    const narrowFieldReader = panel.render(17);
+    assert.ok(narrowFieldReader.every(line => cellWidth(line) <= 17));
+    assert.match(narrowFieldReader.at(-1)!, /r к полю/);
     assert.deepEqual(editor.events, editorEvents);
     assert.equal(editor.focused, false);
     panel.keys('r', 'новых ');
@@ -2583,40 +2607,58 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
     }
   });
 
-  await t.test('only a usable return binding enables reading from the list or draft', async t => {
-    for (const back of [undefined, 'r']) {
-      const before = pi.calls.length;
-      const panel = openWithConfirm(['enter'], true, { [escape]: ['shift+escape', ...(back ? [back] : [])] });
-      abortAfter(t, panel);
-      await settled();
-      panel.keys(' ');
-      assert.ok(panel.render(80).includes('› [x] A (рекомендую)'));
-      if (back) assert.match(panel.render(80).at(-1)!, /\br\b/);
-      else assert.doesNotMatch(panel.render(80).at(-1)!, /Tab|shift\+escape/i);
-      panel.keys('\t');
-      if (back) {
-        assert.equal(panel.render()[0], messageTitle);
-        assert.match(panel.render(80).at(-1)!, /r к списку/);
-        panel.keys('\x1b[27;2u');
-        assert.equal(panel.render()[0], messageTitle);
-        panel.keys(back);
+  await t.test('only a delivered return binding enables reading from the list or draft', async t => {
+    const debug = '\x1b[100;6u';
+    for (const [unavailable, input, fullscreen] of [
+      ['shift+escape', '\x1b[27;2u', false], ['alt+clear', undefined, false],
+      ['ctrl+shift+d', debug, false], ['shift+ctrl+d', debug, false],
+      ['ctrl+shift+d', debug, true], ['shift+ctrl+d', debug, true],
+    ] as const) {
+      for (const back of [undefined, 'r']) {
+        const before = pi.calls.length;
+        const panel = openWithConfirm(['enter'], true, { [escape]: back ? [unavailable, back] : [unavailable] }, false, fullscreen);
+        abortAfter(t, panel);
+        await settled();
+        panel.keys(' ');
+        const list = panel.render(80);
+        assert.ok(list.includes('› [x] A (рекомендую)'));
+        assert.ok(!list.at(-1)!.includes(unavailable));
+        if (back) assert.match(list.at(-1)!, /\br\b.*Tab/);
+        else assert.doesNotMatch(list.at(-1)!, /Tab|Alt\+M/);
+        panel.keys('\t');
+        if (back) {
+          assert.equal(panel.render()[0], messageTitle);
+          const reader = panel.render(80);
+          assert.match(reader.at(-1)!, /r к списку/);
+          assert.ok(!reader.at(-1)!.includes(unavailable));
+          if (input) panel.keys(input);
+          assert.deepEqual(panel.render(80), reader);
+          panel.keys(back);
+        } else if (input === debug) panel.keys(debug);
+        assert.deepEqual(panel.render(80), list);
+        waitingRemap(panel, before);
+        panel.keys('\x1b[A', '\r', 'AB');
+        assert.equal(panel.editors.length, 1);
+        const draft = panel.render(80);
+        if (back) assert.match(draft.at(-1)!, /Alt\+M агент/);
+        else assert.doesNotMatch(draft.at(-1)!, /Alt\+M/);
+        panel.keys(altM, csiAltM);
+        if (input === debug) panel.keys(debug);
+        if (back) {
+          assert.equal(panel.render()[0], messageTitle);
+          assert.match(panel.render(80).at(-1)!, /r к полю/);
+          assert.deepEqual(panel.editors[0]!.events, ['AB']);
+          panel.keys(back);
+        } else {
+          assert.notEqual(panel.render()[0], messageTitle);
+          assert.deepEqual(panel.editors[0]!.events, ['AB', altM, csiAltM]);
+        }
+        assert.deepEqual(panel.render(80), draft);
+        assert.deepEqual(panel.debugEvents, input === debug ? [debug, debug] : []);
+        waitingRemap(panel, before);
+        panel.keys('tui.input.submit');
+        await finishedRemap(panel, before, { answer: 'AB', custom: true }, [checkRemap, journal('Q?', askOptions, 'AB')]);
       }
-      assert.ok(panel.render().includes('› [x] A (рекомендую)'));
-      panel.keys('\x1b[A', '\r', 'AB', altM, csiAltM);
-      assert.equal(panel.editors.length, 1);
-      if (back) {
-        assert.equal(panel.render()[0], messageTitle);
-        assert.match(panel.render(80).at(-1)!, /r к полю/);
-        assert.deepEqual(panel.editors[0]!.events, ['AB']);
-        panel.keys(back);
-      } else {
-        assert.notEqual(panel.render()[0], messageTitle);
-        assert.doesNotMatch(panel.render(80).at(-1)!, /Alt\+M/);
-        assert.deepEqual(panel.editors[0]!.events, ['AB', altM, csiAltM]);
-      }
-      waitingRemap(panel, before);
-      panel.keys('tui.input.submit');
-      await finishedRemap(panel, before, { answer: 'AB', custom: true }, [checkRemap, journal('Q?', askOptions, 'AB')]);
     }
   });
 
