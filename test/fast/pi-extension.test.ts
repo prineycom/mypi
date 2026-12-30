@@ -942,6 +942,24 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
     assert.deepEqual((await panel.result).details, { answer: null, cancelled: true });
   }
   assert.deepEqual(structuralFrames, structural.map(([, lines]) => ['Вопрос', ...lines, '', ...tail(0), hint]));
+  const phraseCases = [
+    ['См. (отчёт https://example.test/a)…',
+      'См. (отчёт \x1b]8;;https://example.test/a\x07https://example.test/a\x1b]8;;\x07)…'],
+    ['Сравнить (отчёт https://a.test/a)/«https://b.test/b»?',
+      'Сравнить (отчёт \x1b]8;;https://a.test/a\x07https://a.test/a\x1b]8;;\x07)/«\x1b]8;;https://b.test/b\x07https://b.test/b\x1b]8;;\x07»?'],
+    ['См. (полный отчёт за месяц https://example.test/a(b)?q=a%2Fb#tail)…',
+      'См. (полный отчёт за месяц \x1b]8;;https://example.test/a(b)?q=a%2Fb#tail\x07https://example.test/a(b)?q=a%2Fb#tail\x1b]8;;\x07)…'],
+    ['Сравнить («https://a.test/a» или «https://b.test/b»)/«https://c.test/c»?',
+      'Сравнить («\x1b]8;;https://a.test/a\x07https://a.test/a\x1b]8;;\x07» или «\x1b]8;;https://b.test/b\x07https://b.test/b\x1b]8;;\x07»)/«\x1b]8;;https://c.test/c\x07https://c.test/c\x1b]8;;\x07»?'],
+    ['Сравнить («https://a.test/a» или «https://b.test/b»)/[Сводка](https://c.test/c)?',
+      'Сравнить («\x1b]8;;https://a.test/a\x07https://a.test/a\x1b]8;;\x07» или «\x1b]8;;https://b.test/b\x07https://b.test/b\x1b]8;;\x07»)/\x1b]8;;https://c.test/c\x07Сводка\x1b]8;;\x07?'],
+    ['«См. [отчёт [Сводка](https://[::1]/a(b)[v]?q=a%2Fb#tail?)]»/<https://b.test/b>',
+      '«См. [отчёт \x1b]8;;https://[::1]/a(b)[v]?q=a%2Fb#tail?\x07Сводка\x1b]8;;\x07]»/<\x1b]8;;https://b.test/b\x07https://b.test/b\x1b]8;;\x07>'],
+    ['См. (отчёт https://bad.test/\x07path)/«https://hidden.test/» https://valid.test/',
+      'См. (отчёт https://bad.test/path)/«https://hidden.test/» \x1b]8;;https://valid.test/\x07https://valid.test/\x1b]8;;\x07'],
+    ['[Битая](https://bad.test/%ZZ)/[Скрыто](https://hidden.test/) https://valid.test/',
+      '[Битая](https://bad.test/%ZZ)/[Скрыто](https://hidden.test/) \x1b]8;;https://valid.test/\x07https://valid.test/\x1b]8;;\x07'],
+  ] as const;
   const fallback = open(longUrl, 20, 40, 'tui', [], false, undefined, undefined, undefined, false);
   assert.deepEqual(fallback.render(), ['Вопрос', 'https://example.test/0123456789012345678', '?q=a%2Fb&n=2#tail', '', ...tail(0), hint]);
   fallback.keys('tui.select.cancel');
@@ -1935,13 +1953,33 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
   assert.equal(linkedEditor.focused, true);
   assert.equal(linkedEditor.cursor, draftUrl.length - 1);
   assert.deepEqual(linkedDraft.editors, [linkedEditor]);
-  linkedDraft.keys(fieldEscape);
+  const linksTransferred = transfers.length;
+  linkedDraft.keys(ctrlG);
+  await settled();
+  assert.deepEqual(transfers.slice(linksTransferred), [[draftUrl, linkedDraft.controller.signal]]);
+  assert.deepEqual(linkedDraft.render(), [...question24.slice(0, 10), 'Свой ответ', editorLine, 'Esc · Alt+M агент']);
+  assert.equal(linkedEditor.text, draftUrl);
+  assert.equal(linkedEditor.cursor, draftUrl.length - 1);
+  assert.equal(linkedEditor.focused, true);
+  assert.equal(linkedEditor.replacements, 0);
+  edit = async () => 'https://saved.test/';
+  linkedDraft.keys(ctrlG);
+  await settled();
+  edit = async () => undefined;
+  assert.deepEqual(transfers.slice(linksTransferred), [[draftUrl, linkedDraft.controller.signal], [draftUrl, linkedDraft.controller.signal]]);
+  assert.deepEqual(linkedDraft.seen.lifecycle, [...terminalCycle, ...terminalCycle]);
+  assert.deepEqual(linkedDraft.render(), [...question24.slice(0, 10), 'Свой ответ', `https://saved.test/${linkedDraft.marker}`, 'Esc · Alt+M агент']);
+  assert.equal(linkedEditor.text, 'https://saved.test/');
+  assert.equal(linkedEditor.cursor, 'https://saved.test/'.length);
+  assert.equal(linkedEditor.focused, true);
+  assert.equal(linkedEditor.replacements, 1);
+  linkedDraft.keys('tui.editor.cursorLeft', fieldEscape);
   assert.deepEqual(linkedDraft.render().slice(-5, -1), ['  A (рекомендую)', '  https://choice.test/', '  Не понимаю вопрос — п…', '› Свой ответ']);
   assert.equal(linkedDraft.seen.finishes, 0);
   assert.deepEqual(linkedDraft.emits(), [pair[0]]);
   assert.deepEqual(pi.calls.slice(linksFrom), [linkedCheck]);
   linkedDraft.keys(enter, 'new', 'tui.input.submit');
-  const linkedTyped = { answer: 'https://draft.testnew/', custom: true };
+  const linkedTyped = { answer: 'https://saved.testnew/', custom: true };
   assert.deepEqual(await linkedDraft.result, { details: linkedTyped, content: [{ type: 'text', text: JSON.stringify(linkedTyped) }] });
   assert.deepEqual(pi.calls.slice(linksFrom), [linkedCheck, linkDecision(linkedTyped.answer)]);
   assert.equal(linkedDraft.seen.finishes, 1);
@@ -1963,6 +2001,55 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
     assert.equal(panel.seen.finishes, Number(action !== 'rpc'));
     assert.deepEqual(panel.emits(), pair);
   }
+  const phraseFrames = [];
+  for (const [raw] of phraseCases) {
+    const before = pi.calls.length;
+    const panel = open(raw, 20, 96);
+    await settled();
+    const list = panel.render();
+    startDraft(panel);
+    phraseFrames.push([list, panel.render()]);
+    panel.keys(fieldEscape, escape);
+    assert.deepEqual((await panel.result).details, { answer: null, cancelled: true });
+    assert.equal(panel.seen.finishes, 1);
+    assert.deepEqual(panel.emits(), pair);
+    assert.deepEqual(pi.calls.slice(before), [
+      ['node', [cli, 'ask', 'check', '--agent', 'pi', '--native-id', 's1', '--call', 'call-1', '--question', raw,
+        '--options', '["A","B"]'], { cwd: root, timeout: 20000 }],
+    ]);
+  }
+  assert.deepEqual(phraseFrames, phraseCases.map(([, line]) => [
+    ['Вопрос', line, '', ...tail(0), hint], [line, 'Свой ответ', '', 'Esc к списку'],
+  ]));
+  const phrase = open(phraseCases[2][0]);
+  await settled();
+  const phraseTarget = 'https://example.test/a(b)?q=a%2Fb#tail';
+  const phrase40 = ['См. (полный отчёт за месяц', span(phraseTarget, phraseTarget) + ')…'];
+  const phrase24 = ['См. (полный отчёт за', 'месяц', span(phraseTarget, 'https://example.test/a(b'), span(phraseTarget, ')?q=a%2Fb#tail') + ')…'];
+  const phraseList = ['Вопрос', ...phrase40, '', ...tail(0), hint];
+  assert.deepEqual(phrase.render(), phraseList);
+  phrase.terminal.rows = 8;
+  assert.deepEqual(phrase.render(), [phrase40[0], ...tail(0), hint + ' · ↓']);
+  phrase.terminal.rows = 20;
+  phrase.terminal.columns = 24;
+  linkedWithin(phrase.render(), 11, 24, 1, phrase24, ['См. (полный отчёт за', 'месяц', 'https://example.test/a(b', ')?q=a%2Fb#tail)…']);
+  phrase.terminal.rows = 8;
+  phrase.render();
+  phrase.keys(pageDown, pageDown, pageDown);
+  assert.equal(phrase.render()[0], phrase24[3]);
+  phrase.keys(pageUp, pageUp, pageUp);
+  phrase.terminal.rows = 20;
+  phrase.terminal.columns = 40;
+  assert.deepEqual(phrase.render(), phraseList);
+  assert.equal(phrase.render(), phrase.render());
+  phrase.seen.component.invalidate();
+  assert.deepEqual(phrase.render(), phraseList);
+  startDraft(phrase);
+  assert.deepEqual(phrase.render(), [...phrase40, 'Свой ответ', '', 'Esc к списку']);
+  assert.deepEqual(phrase.render(24), [...phrase24, 'Свой ответ', '', 'Esc к списку']);
+  assert.deepEqual(phrase.render(), [...phrase40, 'Свой ответ', '', 'Esc к списку']);
+  phrase.controller.abort();
+  assert.deepEqual((await phrase.result).details, { answer: null, cancelled: true });
   const beforeDraft = pi.calls.length;
   const draft = open(question, 20, 40, 'tui', [], false, undefined, messageBranch);
   await settled();
