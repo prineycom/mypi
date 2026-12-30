@@ -1,4 +1,4 @@
-import { stepList } from './ask-list.js';
+import { resolveListAction, stepList } from './ask-list.js';
 import type { ListAction, ListState } from './ask-list.js';
 
 export interface AskParams { question: string; options: string[]; multiSelect?: boolean }
@@ -205,7 +205,33 @@ function fit(text: string, width: number): string {
 type AskChoice = number | { typed: string } | { indices: number[] } | undefined;
 
 const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
-const legacyKeyInputs = Array.from({ length: 128 }, (_, code) => String.fromCharCode(code)).flatMap(data => [data, `\x1b${data}`]);
+
+function directListInput(key: string): string | undefined {
+  switch (key) {
+    case 'space': return ' ';
+    case 'enter': case 'return': return '\r';
+    case 'tab': return '\t';
+    case 'esc': case 'escape': return '\x1b';
+    default: return /^[!-~]$/.test(key) ? key : undefined;
+  }
+}
+
+function keyIdentity(key: string): string {
+  return key.replace(/(^|\+)return$/, '$1enter').replace(/(^|\+)esc$/, '$1escape').split('+').sort().join('+');
+}
+
+function keyLabel(key: string): string {
+  switch (key) {
+    case 'space': return 'Пробел';
+    case 'enter': case 'return': return 'Enter';
+    case 'tab': return 'Tab';
+    case 'esc': case 'escape': return 'Escape';
+    case 'alt+m': return 'Alt+M';
+    case 'pageUp': return 'PgUp';
+    case 'pageDown': return 'PgDn';
+    default: return key;
+  }
+}
 
 function normalizeDraft(text: string): string {
   return text.replace(/\r\n?/g, '\n').replaceAll('\t', '    ');
@@ -214,54 +240,57 @@ function normalizeDraft(text: string): string {
 function askComponent(question: string, list: string[], multiSelect: boolean, assistantText: string | undefined, tui: AskTui, theme: AskTheme, kb: AskKeybindings,
   host: AskEditorHost, done: (value: AskChoice, error?: Error) => void, signal: AbortSignal, editDraft?: EditDraft): AskComponent {
   let selection: ListState = { cursor: 0, marked: new Set() };
-  const confirm = 'tui.select.confirm';
-  const confirmKeys = multiSelect ? kb.getKeys(confirm) : [];
-  const listMoves = ['tui.select.up', 'tui.select.down', 'tui.editor.cursorLeft', 'tui.select.pageUp', 'tui.editor.cursorRight', 'tui.select.pageDown'];
-  const cancel = 'tui.select.cancel', tab = 'tui.input.tab';
-  const readerActions = assistantText === undefined ? [] : [tab];
-  const beforeReader = [...listMoves, cancel];
-  const listActions = [...beforeReader, ...readerActions];
-  const claims = (actions: string[], data: string) => actions.some(id => kb.matches(data, id));
-  const keyId = (key: string) => key.toLowerCase().replace(/(^|\+)return$/, '$1enter').replace(/(^|\+)esc$/, '$1escape').split('+').sort().join('+');
-  const sharesKey = (actions: string[], key: string) => actions.some(id => kb.getKeys(id).some(other => keyId(other) === keyId(key)));
-  const available = (actions: string[], key: string) => !host.matchesKey(' ', key) && !sharesKey(actions, key);
-  const cancelKeys = multiSelect ? kb.getKeys(cancel) : [];
-  const availableCancel = cancelKeys.filter(key => available(listMoves, key));
-  const escapeInputs = ['\x1b', '\x1b[27u'];
-  const cancelClaims = [...listMoves, confirm, ...readerActions];
-  const cancelFallback = availableCancel.length === 0 && cancelKeys.some(key => host.matchesKey(' ', key))
-    ? escapeInputs.every(data => !claims(cancelClaims, data)) ? 'escape'
-      : ['\x03', '\x1b[99;5u'].every(data => !claims(cancelClaims, data)) ? 'ctrl+c' : undefined
-    : undefined;
-  const cancels = (data: string) => kb.matches(data, cancel)
-    || (cancelFallback !== undefined && host.matchesKey(data, cancelFallback) && !claims(cancelClaims, data));
-  const claimed = (data: string) => cancels(data) || claims(listMoves, data) || claims(readerActions, data);
-  const kittyEnter = '\x1b[13u';
-  const overlaps = (actions: string[], key: string) => actions.length > 0 && (sharesKey(actions, key)
-    || legacyKeyInputs.some(data => host.matchesKey(data, key) && claims(actions, data)));
-  const availableConfirm = confirmKeys.filter(key => !host.matchesKey(' ', key) && !overlaps(listActions, key));
-  const enterInputs = ['\r', '\n', '\x1bOM', kittyEnter, '\x1b[57414u'];
-  const enterFree = multiSelect && enterInputs.every(data => !host.matchesKey(data, 'enter') || !claimed(data));
-  const confirmFallback = availableConfirm.length === 0 && confirmKeys.some(key => !overlaps(beforeReader, key)
-    && (host.matchesKey(' ', key) || overlaps(readerActions, key)))
-    ? enterFree ? 'enter' : [...'abcdefghijklmnopqrstuvwxyz'].find(key => [key, `\x1b[${key.charCodeAt(0)}u`].every(data => !claimed(data)))
-    : undefined;
-  const confirms = (data: string) => !claimed(data)
-    && (kb.matches(data, confirm) || (confirmFallback !== undefined && host.matchesKey(data, confirmFallback)));
-  const otherConfirmHints = availableConfirm.filter(key => keyId(key) !== 'enter' && (keyId(key) !== 'escape' || escapeInputs.every(confirms)))
-    .map(key => keyId(key) === 'escape' ? 'Escape' : key);
-  const confirmHints = enterFree && confirms('\r') && confirms(kittyEnter) ? ['Enter', ...otherConfirmHints]
-    : confirmFallback ? [confirmFallback] : otherConfirmHints;
-  const confirmHint = confirmHints[0];
-  const confirmsWithEscape = confirmHint === 'Escape';
-  const listMove = (data: string) => listMoves.find(id => kb.matches(data, id));
-  const choiceHint = multiSelect && listMove('\x1b[A') === 'tui.select.up' && listMove('\x1b[B') === 'tui.select.down' ? ' ↑↓' : '';
-  const scrollHint = multiSelect && listMove('\x1b[D') === 'tui.editor.cursorLeft' && listMove('\x1b[C') === 'tui.editor.cursorRight' ? ' ←→' : '';
-  const cancelKey = multiSelect && escapeInputs.every(data => cancels(data) && !listMove(data)) ? 'Esc'
-    : cancelFallback ?? availableCancel.find(key => keyId(key) !== 'escape');
-  const cancelHint = cancelKey ? ` ${cancelKey}` : '';
-  const readerHint = multiSelect && assistantText !== undefined && ['\t', '\x1b[9u'].every(data =>
-    kb.matches(data, tab) && !kb.matches(data, cancel) && !listMove(data)) ? ' Tab' : '';
+  const confirm = 'tui.select.confirm', cancel = 'tui.select.cancel', tab = 'tui.input.tab';
+  const canRead = (data: string) => assistantText !== undefined && !KEYBINDINGS.some(id => kb.matches(data, id));
+  const listCanRead = multiSelect && assistantText !== undefined && kb.getKeys(cancel).length > 0 && kb.getKeys(tab).length > 0;
+  const listBindings = [
+    ['up', 'tui.select.up'], ['down', 'tui.select.down'],
+    ['questionBack', 'tui.editor.cursorLeft'], ['questionBack', 'tui.select.pageUp'],
+    ['questionForward', 'tui.editor.cursorRight'], ['questionForward', 'tui.select.pageDown'],
+    ['cancel', cancel], ['confirm', confirm], ['read', tab],
+  ] as const;
+  const listActions: { action: ListAction; keys: readonly string[]; matches(data: string): boolean }[] = multiSelect
+    ? listBindings.filter(([action]) => action !== 'read' || listCanRead)
+      .map(([action, id]) => ({ action, keys: kb.getKeys(id), matches: data => kb.matches(data, id) })) : [];
+  const matchesFor = (data: string) => listActions.filter(binding => binding.matches(data)).map(binding => binding.action);
+  const directKeys = listActions.flatMap(({ keys }) => keys.flatMap(key => {
+    const data = directListInput(key);
+    return data !== undefined && host.matchesKey(data, key) ? [{ key, data }] : [];
+  }));
+  const independentConfirm = listActions.some(({ action, keys }) => action === 'confirm' && directKeys.some(({ key, data }) => {
+    if (!keys.includes(key)) return false;
+    const matches = matchesFor(data);
+    return !matches.includes('read') && resolveListAction(matches, listCanRead, false) === 'confirm';
+  }));
+  const actionFor = (data: string) => resolveListAction(matchesFor(data), listCanRead, independentConfirm);
+  const keysFor = (action: ListAction) => listActions.filter(binding => binding.action === action).flatMap(({ keys }) => keys.filter(key => {
+    const data = directListInput(key);
+    if (data !== undefined) return host.matchesKey(data, key) && actionFor(data) === action;
+    if (directKeys.some(({ data }) => host.matchesKey(data, key) && actionFor(data) !== action)) return false;
+    const sameKeys = listActions.filter(binding => binding.keys.some(other => keyIdentity(other) === keyIdentity(key)));
+    return resolveListAction(sameKeys.map(binding => binding.action), listCanRead, independentConfirm) === action;
+  }));
+  const altM = '\x1b[109;3u';
+  if (listCanRead && !keysFor('read').length && canRead('\x1bm') && canRead(altM)) {
+    listActions.push({ action: 'read', keys: ['alt+m'], matches: data => host.matchesKey(data, 'alt+m') && canRead(data) });
+  }
+  const toggleKey = multiSelect ? ['space', 'x', 'v'].find(key => actionFor(directListInput(key)!) === undefined) : undefined;
+  if (toggleKey) listActions.push({ action: 'toggle', keys: [toggleKey], matches: data => host.matchesKey(data, toggleKey) });
+  const labels = {
+    confirm: keysFor('confirm').map(keyLabel),
+    toggle: keysFor('toggle')[0],
+    cancel: keysFor('cancel').map(key => keyLabel(key) === 'Escape' ? 'Esc' : keyLabel(key))[0],
+    read: keysFor('read').find(key => key !== 'alt+m' || actionFor(altM) === 'read'),
+  };
+  const directions = (actions: [ListAction, string, string][]) => {
+    const hints = actions.flatMap(([action, key, arrow]) => {
+      const binding = keysFor(action)[0];
+      return binding === undefined ? [] : [binding === key ? arrow : keyLabel(binding) + arrow];
+    });
+    return hints.join(hints.every(hint => hint.length === 1) ? '' : ' ');
+  };
+  const choiceHint = directions([['up', 'up', '↑'], ['down', 'down', '↓']]);
+  const scrollHint = directions([['questionBack', 'left', '←'], ['questionForward', 'right', '→']]);
   let offset = 0;
   let questionWin: number | undefined, questionLastOffset = 0;
   let reading = false, messageOffset = 0;
@@ -333,7 +362,6 @@ function askComponent(question: string, list: string[], multiSelect: boolean, as
     editorLayoutWidth = width - 1;
     return lines;
   };
-  const canRead = (data: string) => assistantText !== undefined && !KEYBINDINGS.some(id => kb.matches(data, id));
   const read = () => {
     reading = true;
     messageOffset = 0;
@@ -482,22 +510,26 @@ function askComponent(question: string, list: string[], multiSelect: boolean, as
       }
       if (hint) {
         if (multiSelect) {
-          const key = confirmsWithEscape ? ' Escape' : confirmHint ? ` ${confirmHint}` : '';
-          const shortKey = confirmsWithEscape ? `${key}✓` : key;
           const service = cursor === list.length - 1 ? 'свой ответ' : cursor === list.length - 2 ? 'пояснить' : undefined;
-          const action = service ? (key ? `${key} ${service}` : '') : undefined;
-          const prefix = choiceHint + scrollHint;
-          const suffix = cancelHint + readerHint + (arrows ? ` ${arrows}` : '');
-          const full = `${prefix}${action ?? (marked.size ? ` Пробел ±${key ? ` ·${key} отправить` : ''}` : ' Пробел отметить')}${suffix}`.trimStart();
-          const compact = `${prefix}${action ?? (marked.size ? ` Пробел ±${shortKey}` : ' Пробел')}${suffix}`.trimStart();
-          const shortAction = (service ? shortKey : ` ␣${marked.size ? shortKey : ''}`).trimStart();
-          const keys = `${prefix}${shortAction ? ` ${shortAction}` : ''}${suffix}`.trimStart();
-          const primary = (action ?? (marked.size && key ? `${key} отправить` : '')).trimStart();
-          const fallbackAction = primary && confirmFallback && confirmFallback !== 'enter' ? [primary + suffix, primary] : [];
-          const confirmOnly = service || marked.size ? confirmHints.map(key => `${key}✓`) : [];
-          const shown = [full, ...fallbackAction, compact, keys, confirmsWithEscape ? shortAction : primary, ...confirmOnly, shortAction]
-            .find(text => text && cellWidth(text) <= width);
-          out.push(dim(shown ?? (service ? '' : fit('␣', width))));
+          const mark = service ? '' : labels.toggle ? `${keyLabel(labels.toggle)} ${marked.size ? '±' : 'отметить'}` : 'Отметка недоступна';
+          const shortMark = service ? '' : labels.toggle === 'space' ? '␣' : labels.toggle ? `${labels.toggle}±` : '± недост.';
+          const confirmKeys = service || marked.size ? labels.confirm : [];
+          const key = confirmKeys[0];
+          const shortConfirm = key && `${key}✓`;
+          const secondary = [choiceHint, scrollHint, labels.cancel, labels.read && keyLabel(labels.read), arrows];
+          const suffix = secondary.filter(Boolean).join(' ');
+          const full = [key && `${key} ${service ?? 'отправить'}`, mark, suffix].filter(Boolean).join(' · ');
+          const compact = [shortConfirm, mark, suffix].filter(Boolean).join(' ');
+          const short = [shortConfirm, shortMark, suffix].filter(Boolean).join(' ');
+          const fits = (text: string) => cellWidth(text) <= width;
+          let shown = [full, compact, short].find(fits);
+          if (shown === undefined) {
+            shown = (key ? confirmKeys.map(key => `${key}✓`) : [mark, shortMark]).find(fits) ?? '';
+            for (const text of [...(key ? [shortMark] : []), ...secondary]) {
+              if (text && fits([shown, text].filter(Boolean).join(' '))) shown = [shown, text].filter(Boolean).join(' ');
+            }
+          }
+          out.push(dim(shown));
         } else if (assistantText === undefined) out.push(dim(fit('↑↓ выбор · ←→ текст · Enter · Esc' + (arrows ? ` · ${arrows}` : ''), width)));
         else {
           const suffix = arrows ? ` ${arrows}` : '';
@@ -541,13 +573,7 @@ function askComponent(question: string, list: string[], multiSelect: boolean, as
           editor.handleInput(data);
         }
       } else if (multiSelect) {
-        const move = listMove(data);
-        const action: ListAction | undefined = host.matchesKey(data, 'space') ? 'toggle'
-          : move === 'tui.select.up' ? 'up' : move === 'tui.select.down' ? 'down'
-          : move === 'tui.editor.cursorLeft' || move === 'tui.select.pageUp' ? 'questionBack'
-          : move ? 'questionForward' : confirms(data) ? 'confirm' : cancels(data) ? 'cancel'
-          : assistantText !== undefined && kb.matches(data, tab) ? 'read' : undefined;
-        const { state, outcome } = stepList(selection, list.length - 2, action);
+        const { state, outcome } = stepList(selection, list.length - 2, actionFor(data));
         if (!outcome && state === selection) return;
         selection = state;
         switch (outcome?.kind) {
