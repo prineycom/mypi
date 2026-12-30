@@ -231,9 +231,11 @@ function askComponent(question: string, list: string[], assistantText: string | 
     busy = true;
     updateFocus();
     let stopped = false, replacement: string | undefined;
+    const ignoreSigint = () => {};
     try {
       const draft = field.getExpandedText!();
       if (!signal.aborted) {
+        process.on('SIGINT', ignoreSigint);
         stopped = true;
         tui.stop();
         if (!signal.aborted) {
@@ -248,7 +250,13 @@ function askComponent(question: string, list: string[], assistantText: string | 
       if (error instanceof DraftCleanupError) editorFailure = 'cleanup';
       else if (!signal.aborted) editorFailure = 'edit';
     } finally {
-      if (stopped) tui.start();
+      if (stopped) {
+        try {
+          tui.start();
+        } finally {
+          process.off('SIGINT', ignoreSigint);
+        }
+      }
     }
     busy = false;
     if (!finished && !signal.aborted) {

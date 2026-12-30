@@ -34,13 +34,5 @@ function spawnDraftEditor(command: string, args: string[], signal: AbortSignal):
 
 export default function mypi(pi: ExtensionAPI): void {
   install(pi, realpathSync(fileURLToPath(new URL('../../', import.meta.url))), serveEvents, runtimeDir(process.env), process.pid, spawnCli, undefined,
-    async (draft, signal) => {
-      const ignoreSigint = () => {};
-      process.on('SIGINT', ignoreSigint);
-      try {
-        return await editDraftFile(draft, signal, pi.getSettings().externalEditor, process.env.VISUAL, process.env.EDITOR, spawnDraftEditor);
-      } finally {
-        process.off('SIGINT', ignoreSigint);
-      }
-    });
+    (draft, signal) => editDraftFile(draft, signal, pi.getSettings().externalEditor, process.env.VISUAL, process.env.EDITOR, spawnDraftEditor));
 }
