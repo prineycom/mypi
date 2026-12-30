@@ -217,8 +217,25 @@ function directListInput(key: string): string | undefined {
   }
 }
 
-function keyIdentity(key: string): string {
-  return key.toLowerCase().replace(/(^|\+)return$/, '$1enter').replace(/(^|\+)esc$/, '$1escape').split('+').sort().join('+');
+function keyChord(name: string) {
+  const parts = /^((?:(?:alt|ctrl|shift|super)\+)*)([!-~]|[a-z][a-z0-9]+)$/.exec(name.toLowerCase());
+  if (!parts) return;
+  const prefix = parts[1]!, base = parts[2]!;
+  const modifiers = prefix.match(/[a-z]+/g) ?? [];
+  if (new Set(modifiers).size !== modifiers.length) return;
+  const key = base === 'return' ? 'enter' : base === 'esc' ? 'escape' : base;
+  if (key === 'escape' && prefix || key === 'clear' && prefix && prefix !== 'ctrl+' && prefix !== 'shift+') return;
+  const mods = modifiers.sort().join('+');
+  const baseLayout = key === 'space' || /^[0-9]$/.test(key);
+  return { key, mods, withoutShift: modifiers.filter(mod => mod !== 'shift').join('+'), baseLayout,
+    printable: key.length === 1 || baseLayout, symbol: key.length === 1 && !/^[a-z0-9]$/.test(key) };
+}
+
+type KeyChord = NonNullable<ReturnType<typeof keyChord>>;
+
+function couldShareChord(a: KeyChord, b: KeyChord): boolean {
+  if (a.mods === b.mods) return a.key === b.key || a.printable && b.printable && (a.baseLayout || b.baseLayout);
+  return a.printable && b.printable && (a.symbol && a.mods === b.withoutShift || b.symbol && b.mods === a.withoutShift);
 }
 
 type PanelBinding<Action> = { action: Action; keys: readonly string[]; matches(data: string): boolean };
@@ -226,7 +243,7 @@ type PanelBinding<Action> = { action: Action; keys: readonly string[]; matches(d
 function panelKeys(kb: AskKeybindings, host: AskEditorHost, fullscreen: boolean) {
   const debug = 'shift+ctrl+d', search = 'tui.altScreen.search';
   const searchKeys = fullscreen ? kb.getKeys(search) : [];
-  const intercepted = new Set([debug, ...searchKeys].map(keyIdentity));
+  const intercepted = [debug, ...searchKeys].map(keyChord).filter(chord => chord !== undefined);
   const delivered = (data: string) => !host.matchesKey(data, debug) && (!fullscreen || !kb.matches(data, search));
   const direct = (key: string) => {
     const data = directListInput(key);
@@ -276,15 +293,20 @@ function askComponent(question: string, list: string[], multiSelect: boolean, as
     const keysFor = (action: Action) => {
       if (!keys || !short) return [];
       return bindings.filter(binding => binding.action === action).flatMap(binding => binding.keys.filter(key => {
-        const identity = keyIdentity(key);
-        if (keys.intercepted.has(identity)) return false;
         const direct = directListInput(key);
         if (direct !== undefined) return keys.direct(key) !== undefined && actionFor(direct) === action;
-        const ordinary = short.filter(data => host.matchesKey(data, key));
-        if (ordinary.length) return ordinary.every(data => actionFor(data) === action);
-        if (/\+(?:esc|escape)$/i.test(key) || (/\+clear$/i.test(key) && !/^(?:ctrl|shift)\+clear$/i.test(key))) return false;
-        const canonicalMatches = matching(binding => binding.keys.some(other => keyIdentity(other) === identity));
-        return owner(canonicalMatches) === action;
+        const chord = keyChord(key);
+        if (!chord || keys.intercepted.some(other => couldShareChord(chord, other))) return false;
+        if (short.some(data => host.matchesKey(data, key) && actionFor(data) !== action)) return false;
+        const canonicalMatches = matching(binding => binding.keys.some(other => {
+          const candidate = keyChord(other);
+          return candidate?.key === chord.key && candidate.mods === chord.mods;
+        }));
+        const possibleMatches = matching(binding => binding.keys.some(other => {
+          const candidate = keyChord(other);
+          return candidate !== undefined && couldShareChord(chord, candidate);
+        }));
+        return owner(canonicalMatches) === action && owner(possibleMatches) === action;
       }));
     };
     return { actionFor, matchesFor, keysFor };
@@ -338,7 +360,7 @@ function askComponent(question: string, list: string[], multiSelect: boolean, as
     confirm: keysFor('confirm').map(keyLabel),
     toggle: toggleKey,
     cancel: keysFor('cancel').map(key => keyLabel(key) === 'Escape' ? 'Esc' : keyLabel(key))[0],
-    read: configuredRead ?? (fallbackRead && actionFor(altM) === 'read' ? 'alt+m' : undefined),
+    read: configuredRead ?? (fallbackRead && actionFor(altM) === 'read' && keysFor('read').includes('alt+m') ? 'alt+m' : undefined),
   };
   const directions = (actions: [ListAction, string, string][]) => {
     const hints = actions.flatMap(([action, key, arrow]) => {

@@ -843,7 +843,12 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
         case 'ctrl+shift+enter': return data === '\x1b[13;6u';
         case 'escape': case 'esc': return data === '\x1b' || data === '\x1b[27u';
         case 'ctrl+c': return data === '\x03' || data === '\x1b[99;5u';
-        case 'ctrl+shift+d': case 'shift+ctrl+d': return data === '\x1b[100;6u';
+        case 'ctrl+shift+d': case 'shift+ctrl+d': return data === '\x1b[100;6u' || data === '\x1b[49::100;6u';
+        case 'ctrl+shift+1': return data === '\x1b[49;6u' || data === '\x1b[49:33;6u' || data === '\x1b[49::100;6u';
+        case 'ctrl+!': return data === '\x1b[33;5u' || data === '\x1b[49:33;6u';
+        case 'alt+shift+4': case 'shift+alt+4': return data === '\x1b[52;4u' || data === '\x1b[52:43:107;4u';
+        case 'alt+shift+k': case 'shift+alt+k': return data === '\x1b[107;4u' || data === '\x1b[52:43:107;4u';
+        case 'alt++': return data === '\x1b[43;3u' || data === '\x1b[52:43:107;4u';
         case 'backspace': return data === '\b' || data === '\x7f' || data === '\x1b[127u';
         case 'ctrl+h': return data === '\b' || data === '\x1b[104;5u';
         case 'ctrl+i': return data === '\t' || data === '\x1b[105;5u';
@@ -2004,6 +2009,45 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
       }
       await finishedRemap(panel, before, markedAnswer, [checkRemap, decision]);
     }
+  });
+
+  await t.test('long printable hints respect changed ownership without discarding distinct input', async t => {
+    const shared = '\x1b[52:43:107;4u';
+    for (const [confirm, down, hint, finish] of [
+      [['alt+shift+4', 'shift+alt+k', 'ctrl+shift+enter'], ['alt++'], /^ctrl\+shift\+enter отправить/, '\x1b[52;4u'],
+      [['alt++', 'ctrl+shift+enter'], ['shift+alt+4', 'shift+alt+k'], /^ctrl\+shift\+enter отправить/, '\x1b[43;3u'],
+      [['alt+shift+4', 'alt++', 'shift+alt+k'], ['down'], /^alt\+shift\+4 отправить/, shared],
+    ] as const) {
+      const before = pi.calls.length;
+      const panel = openWithConfirm(confirm, true, { [downOption]: down }, true);
+      abortAfter(t, panel);
+      await settled();
+      panel.keys(' ');
+      if (finish !== shared) {
+        panel.keys(shared);
+        assert.ok(panel.render().includes('› [ ] B'));
+        assert.ok(panel.render().includes('  [x] A (рекомендую)'));
+      }
+      waitingRemap(panel, before);
+      assert.match(panel.render(80).at(-1)!, hint);
+      panel.keys(finish);
+      await finishedRemap(panel, before, markedAnswer, [checkRemap, journal('Q?', askOptions, '["A"]')]);
+    }
+  });
+
+  await t.test('an intercepted shifted-symbol event does not establish a reader return', async t => {
+    const before = pi.calls.length;
+    const panel = openWithConfirm(['enter'], true, { [escape]: ['ctrl+shift+1'], 'tui.altScreen.search': ['ctrl+!'] }, true, true);
+    abortAfter(t, panel);
+    await settled();
+    const shared = '\x1b[49:33;6u';
+    panel.keys(' ', shared, '\t');
+    assert.deepEqual(panel.searchEvents, [shared]);
+    waitingRemap(panel, before);
+    assert.ok(panel.render().includes('› [x] A (рекомендую)'));
+    assert.doesNotMatch(panel.render(80).at(-1)!, /ctrl\+shift\+1|Tab|Alt\+M/);
+    panel.keys('\x1b[49;6u');
+    await finishedRemap(panel, before, cancelledAnswer, [checkRemap]);
   });
 
   await t.test('confirmation hints do not advertise a key that cancels on LF', async t => {
