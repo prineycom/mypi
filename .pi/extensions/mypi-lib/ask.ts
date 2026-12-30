@@ -215,9 +215,9 @@ function askComponent(question: string, list: string[], multiSelect: boolean, as
   const listMoves = ['tui.select.up', 'tui.select.down', 'tui.editor.cursorLeft', 'tui.select.pageUp', 'tui.editor.cursorRight', 'tui.select.pageDown'];
   const cancel = 'tui.select.cancel', tab = 'tui.input.tab';
   const readerActions = assistantText === undefined ? [] : [tab];
-  const listActions = [...listMoves, cancel, ...readerActions];
+  const beforeReader = [...listMoves, cancel];
+  const listActions = [...beforeReader, ...readerActions];
   const claims = (actions: string[], data: string) => actions.some(id => kb.matches(data, id));
-  const claimed = (data: string) => claims(listActions, data);
   const keyId = (key: string) => key.toLowerCase().replace(/(^|\+)return$/, '$1enter').replace(/(^|\+)esc$/, '$1escape').split('+').sort().join('+');
   const sharesKey = (actions: string[], key: string) => actions.some(id => kb.getKeys(id).some(other => keyId(other) === keyId(key)));
   const available = (actions: string[], key: string) => !host.matchesKey(' ', key) && !sharesKey(actions, key);
@@ -231,14 +231,18 @@ function askComponent(question: string, list: string[], multiSelect: boolean, as
     : undefined;
   const cancels = (data: string) => kb.matches(data, cancel)
     || (cancelFallback !== undefined && host.matchesKey(data, cancelFallback) && !claims(cancelClaims, data));
+  const claimed = (data: string) => cancels(data) || claims(listMoves, data) || claims(readerActions, data);
   const kittyEnter = '\x1b[13u';
   const availableConfirm = confirmKeys.filter(key => available(listActions, key));
-  const enterFallback = availableConfirm.length === 0
-    && confirmKeys.some(key => host.matchesKey(' ', key) || sharesKey(readerActions, key))
-    && !claimed('\r') && !claimed(kittyEnter);
-  const confirms = (data: string) => (kb.matches(data, confirm) || (enterFallback && host.matchesKey(data, 'enter'))) && !claimed(data);
+  const confirmFallback = availableConfirm.length === 0 && confirmKeys.some(key => !sharesKey(beforeReader, key)
+    && (host.matchesKey(' ', key) || sharesKey(readerActions, key)))
+    ? ['\r', kittyEnter, '\n'].every(data => !host.matchesKey(data, 'enter') || !claimed(data)) ? 'enter'
+      : [...'abcdefghijklmnopqrstuvwxyz'].find(key => [key, `\x1b[${key.charCodeAt(0)}u`].every(data => !claimed(data)))
+    : undefined;
+  const confirms = (data: string) => !claimed(data)
+    && (kb.matches(data, confirm) || (confirmFallback !== undefined && host.matchesKey(data, confirmFallback)));
   const confirmHint = !multiSelect ? undefined : confirms('\r') && confirms(kittyEnter) ? 'Enter'
-    : availableConfirm.find(key => keyId(key) !== 'enter' && (keyId(key) !== 'escape' || escapeInputs.every(confirms)));
+    : confirmFallback ?? availableConfirm.find(key => keyId(key) !== 'enter' && (keyId(key) !== 'escape' || escapeInputs.every(confirms)));
   const confirmsWithEscape = confirmHint !== undefined && host.matchesKey('\x1b[27u', confirmHint);
   const listMove = (data: string) => listMoves.find(id => kb.matches(data, id));
   const choiceHint = multiSelect && listMove('\x1b[A') === 'tui.select.up' && listMove('\x1b[B') === 'tui.select.down' ? ' ↑↓' : '';
@@ -449,8 +453,13 @@ function askComponent(question: string, list: string[], multiSelect: boolean, as
           const suffix = cancelHint + readerHint + (arrows ? ` ${arrows}` : '');
           const full = `${prefix}${action ?? (marked.size ? ` Пробел ±${key ? ` ·${key} отправить` : ''}` : ' Пробел отметить')}${suffix}`.trimStart();
           const compact = `${prefix}${action ?? (marked.size ? ` Пробел ±${shortKey}` : ' Пробел')}${suffix}`.trimStart();
-          const keys = `${prefix}${service ? shortKey : ` ␣${marked.size ? shortKey : ''}`}${suffix}`.trimStart();
-          out.push(dim(fit(cellWidth(full) <= width ? full : cellWidth(compact) <= width ? compact : keys, width)));
+          const shortAction = (service ? shortKey : ` ␣${marked.size ? shortKey : ''}`).trimStart();
+          const keys = `${prefix}${shortAction ? ` ${shortAction}` : ''}${suffix}`.trimStart();
+          const primary = (action ?? (marked.size && key ? `${key} отправить` : '')).trimStart();
+          const fallbackAction = primary && confirmFallback && confirmFallback !== 'enter' ? [primary + suffix, primary] : [];
+          const shown = [full, ...fallbackAction, compact, keys, confirmsWithEscape ? shortAction : primary, shortAction]
+            .find(text => text && cellWidth(text) <= width);
+          out.push(dim(shown ?? (service ? '' : fit('␣', width))));
         } else if (assistantText === undefined) out.push(dim(fit('↑↓ выбор · ←→ текст · Enter · Esc' + (arrows ? ` · ${arrows}` : ''), width)));
         else {
           const suffix = arrows ? ` ${arrows}` : '';
