@@ -1829,12 +1829,28 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
     await settled();
     startDraft(panel);
     const field = panel.editors[0]!;
-    if (!hasExpandedText) Object.defineProperty(field, 'getExpandedText', { value: undefined });
-    panel.keys('AB', key ?? ctrlG, 'C');
+    panel.keys('AB');
+    if (!hasExpandedText) {
+      Object.defineProperty(field, 'getExpandedText', { value: undefined });
+      panel.keys('tui.editor.cursorLeft');
+    }
+    assert.ok(!panel.render().includes(editorWarning));
+    const renders = panel.seen.renders;
+    panel.keys(key ?? ctrlG);
+    if (!hasExpandedText) {
+      assert.ok(panel.render().includes(editorWarning), 'expected an editor warning before the next input');
+      assert.equal(panel.seen.renders, renders + 1);
+      assert.equal(field.text, 'AB');
+      assert.equal(field.cursor, 1);
+      assert.equal(field.replacements, 0);
+      assert.equal(panel.seen.finishes, 0);
+    }
+    panel.keys('C');
     await settled();
     assert.equal(transfers.length - before, Number(key === 'tui.input.submit'));
     if (key !== 'tui.input.submit') assert.deepEqual(panel.seen.lifecycle, []);
-    assert.equal(field.text, key === 'tui.input.submit' ? 'AB' : 'ABC');
+    assert.equal(field.text, !hasExpandedText ? 'ACB' : key === 'tui.input.submit' ? 'AB' : 'ABC');
+    assert.ok(!panel.render().includes(editorWarning));
     assert.equal(panel.seen.finishes, 0);
     panel.keys(fieldEscape, escape);
     assert.deepEqual((await panel.result).details, { answer: null, cancelled: true });

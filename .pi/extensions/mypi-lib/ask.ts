@@ -430,6 +430,10 @@ function askComponent(question: string, list: string[], assistantText: string | 
             void editExternally(editor, editDraft).catch(() =>
               close(undefined, new Error('mypi_ask could not restore the terminal after external editing' +
                 (editorFailure === 'cleanup' ? '; temporary draft cleanup also failed' : ''))));
+          } else {
+            editorFailure = 'edit';
+            invalidate();
+            if (typeof tui.requestRender === 'function') tui.requestRender();
           }
           return;
         } else {
