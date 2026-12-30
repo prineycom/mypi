@@ -843,6 +843,9 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
         case 'ctrl+shift+enter': return data === '\x1b[13;6u';
         case 'escape': case 'esc': return data === '\x1b' || data === '\x1b[27u';
         case 'ctrl+c': return data === '\x03' || data === '\x1b[99;5u';
+        case 'ctrl+shift+d': case 'shift+ctrl+d': return data === '\x1b[100;6u';
+        case 'backspace': return data === '\b' || data === '\x7f' || data === '\x1b[127u';
+        case 'ctrl+h': return data === '\b' || data === '\x1b[104;5u';
         case 'ctrl+i': return data === '\t' || data === '\x1b[105;5u';
         case 'ctrl+j': return data === '\n' || data === '\x1b[106;5u';
         case 'ctrl+m': return data === '\r' || data === '\x1b[109;5u';
@@ -854,6 +857,9 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
         case 'pageup': return data === '\x1b[5~';
         case 'pagedown': return data === '\x1b[6~';
         case 'alt+m': return (!kitty && data === '\x1bm') || data === '\x1b[109;3u';
+        case 'alt+p': return (!kitty && data === '\x1bp') || data === '\x1b[112;3u';
+        case 'alt+up': return data === '\x1bp' || data === '\x1b[1;3A';
+        case 'f8': return data === '\x1b[19~';
         default: return key.length === 1 && (data === key.toLowerCase() || data === `\x1b[${key.toLowerCase().charCodeAt(0)}u`);
       }
     };
@@ -863,7 +869,7 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
       'tui.editor.cursorLeft': ['left', 'ctrl+b'], 'tui.editor.cursorRight': ['right', 'ctrl+f'],
     };
     const getKeys = (id: string) => [...new Set(overrides[id] ?? defaults[id] ?? [])];
-    const searchEvents: string[] = [];
+    const searchEvents: string[] = [], debugEvents: string[] = [];
     const askEditorHost = { Editor, CURSOR_MARKER: marker, visibleWidth: (grapheme: string) => grapheme === threeCellGrapheme ? 3 : cellWidth(grapheme), matchesKey,
       isViewportTUI: (tui: { terminal: typeof terminal }) => fullscreen && tui.terminal === terminal };
     const ctx = { hasUI: true, mode, askEditorHost, sessionManager: sessionManager && {
@@ -900,11 +906,12 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
     const keys = (...ids: string[]) => {
       for (const id of ids) {
         if (fullscreen && getKeys('tui.altScreen.search').some(key => matchesKey(id, key))) searchEvents.push(id);
+        else if (matchesKey(id, 'shift+ctrl+d')) debugEvents.push(id);
         else seen.component.handleInput(id);
       }
     };
     const emits = () => pi.emits.slice(from);
-    return { result, inputs, selects, seen, controller, keys, emits, terminal, editors, marker, searchEvents,
+    return { result, inputs, selects, seen, controller, keys, emits, terminal, editors, marker, searchEvents, debugEvents,
       render: (width = terminal.columns) => seen.component.render(width) as string[] };
   };
   const hint = '↑↓ выбор · ←→ текст · Enter · Esc';
@@ -1719,6 +1726,8 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
       { confirm: ['space', 'ctrl+i'], mark: 'x', key: ' ', label: 'Пробел', read: ['\t', 'Tab'] },
       { confirm: ['space', 'ctrl+i'], kitty: true, mark: 'x', key: '\x1b[32u', label: 'Пробел', read: ['\x1b[9u', 'Tab'] },
       { confirm: ['y', 'ctrl+i'], mark: ' ', key: 'y', label: 'y', read: ['\t', 'Tab'] },
+      { confirm: ['space'], mark: 'x', key: ' ', label: 'Пробел' },
+      { confirm: ['space'], kitty: true, mark: 'x', key: '\x1b[32u', label: 'Пробел' },
       { confirm: ['space'], bindings: { [downOption]: ['enter'] }, mark: 'x', key: ' ', label: 'Пробел', enterMoves: true },
       { confirm: ['space'], bindings: { [escape]: ['return'] }, mark: 'x', key: ' ', label: 'Пробел', read: ['\t', 'Tab'], back: '\r' },
       { confirm: ['space'], bindings: { [tab]: ['return'] }, mark: 'x', key: ' ', label: 'Пробел', read: ['\r', 'Enter'] },
@@ -1746,7 +1755,7 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
           panel.keys('\r');
           assert.ok(panel.render().includes('› [ ] B'));
           panel.keys('\x1b[A');
-        } else if (!bindings) panel.keys('\r', '\x1b[13u');
+        }
         if (read) {
           assert.ok(panel.render(80).at(-1)!.includes(read[1]));
           panel.keys(read[0]);
@@ -1757,7 +1766,9 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
           assert.ok(panel.render().includes('› [x] A (рекомендую)'));
         }
         const oldFallback = read?.[0] === 'a' ? 'b' : 'a';
-        panel.keys(...moves, '?', '\x1b[200~\r\x1b[201~', oldFallback, `\x1b[${oldFallback.charCodeAt(0)}u`);
+        panel.keys(...moves);
+        if (!bindings) panel.keys('\r', '\x1b[13u');
+        panel.keys('?', '\x1b[200~\r\x1b[201~', oldFallback, `\x1b[${oldFallback.charCodeAt(0)}u`);
         await settled();
         waitingRemap(panel, before);
         assert.equal(panel.editors.length, 0);
@@ -1804,6 +1815,94 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
     assert.doesNotMatch(panel.render(80).at(-1)!, /Enter|ctrl\+i/);
     panel.keys('\x1b[105;5u');
     await finishedRemap(panel, before, markedAnswer, [checkRemap, journal('Q?', askOptions, '["A"]')]);
+  });
+
+  await t.test('shared Backspace confirms while reading has a safe separate path', async t => {
+    for (const kitty of [false, true]) {
+      const before = pi.calls.length;
+      const panel = openWithConfirm(['backspace'], true, { [tab]: ['ctrl+h'] }, kitty);
+      abortAfter(t, panel);
+      await settled();
+      panel.keys(' ');
+      const list = panel.render(80);
+      assert.match(list.at(-1)!, /^backspace отправить.*Alt\+M/);
+      assert.doesNotMatch(list.at(-1)!, /ctrl\+h/);
+      panel.keys(kitty ? '\x1b[109;3u' : '\x1bm');
+      assert.equal(panel.render()[0], messageTitle);
+      assert.match(panel.render().at(-1)!, /Esc к списку/);
+      panel.keys('\x1b');
+      assert.deepEqual(panel.render(80), list);
+      if (kitty) {
+        panel.keys('\x1b[104;5u');
+        assert.equal(panel.render()[0], messageTitle);
+        panel.keys('\x1b[27u');
+        assert.deepEqual(panel.render(80), list);
+      }
+      panel.keys('\r', '\x1b[13u');
+      waitingRemap(panel, before);
+      panel.keys(kitty ? '\x1b[127u' : '\b');
+      await finishedRemap(panel, before, markedAnswer, [checkRemap, journal('Q?', askOptions, '["A"]')]);
+    }
+  });
+
+  await t.test('shared Ctrl+H cancels while confirmed answers use the displayed alternative or distinct Kitty input', async t => {
+    for (const [kitty, data, cancelled] of [
+      [false, 'y', false], [false, '\b', true], [true, '\x1b[104;5u', false], [true, '\x1b[127u', true], [true, '\b', true],
+    ] as const) {
+      const before = pi.calls.length;
+      const panel = openWithConfirm(['ctrl+h', 'y'], true, { [escape]: ['backspace'] }, kitty);
+      abortAfter(t, panel);
+      await settled();
+      panel.keys(' ', '\r', '\x1b[13u');
+      const footer = panel.render(80).at(-1)!;
+      assert.match(footer, /^y отправить.*backspace/);
+      assert.doesNotMatch(footer, /ctrl\+h/);
+      assert.ok(panel.render().includes('› [x] A (рекомендую)'));
+      waitingRemap(panel, before);
+      panel.keys(data);
+      await finishedRemap(panel, before, cancelled ? cancelledAnswer : markedAnswer,
+        cancelled ? [checkRemap] : [checkRemap, journal('Q?', askOptions, '["A"]')]);
+    }
+  });
+
+  await t.test('a short Alt event can belong to movement without removing distinct confirmation', async t => {
+    for (const kitty of [false, true]) {
+      const before = pi.calls.length;
+      const panel = openWithConfirm(['alt+p', 'y'], true, { [downOption]: ['alt+up'] }, kitty);
+      abortAfter(t, panel);
+      await settled();
+      panel.keys(' ');
+      assert.match(panel.render(80).at(-1)!, kitty ? /^alt\+p отправить.*alt\+up↓/ : /^y отправить.*alt\+up↓/);
+      panel.keys('\x1bp');
+      assert.ok(panel.render().includes('  [x] A (рекомендую)'));
+      assert.ok(panel.render().includes('› [ ] B'));
+      waitingRemap(panel, before);
+      panel.keys(kitty ? '\x1b[112;3u' : 'y');
+      await finishedRemap(panel, before, markedAnswer, [checkRemap, journal('Q?', askOptions, '["A"]')]);
+    }
+  });
+
+  await t.test('host debug is not a confirmation shortcut in either UI mode', async t => {
+    const debug = '\x1b[100;6u';
+    for (const fullscreen of [false, true]) {
+      for (const [chord, alternate] of [['ctrl+shift+d', undefined], ['shift+ctrl+d', 'f8']] as const) {
+        const before = pi.calls.length;
+        const panel = openWithConfirm(alternate ? [chord, alternate] : [chord], true, {}, true, fullscreen);
+        abortAfter(t, panel);
+        await settled();
+        panel.keys(' ', debug, '\r', '\x1b[13u');
+        assert.deepEqual(panel.debugEvents, [debug]);
+        assert.ok(panel.render().includes('› [x] A (рекомендую)'));
+        const footer = panel.render(80).at(-1)!;
+        assert.doesNotMatch(footer, /ctrl\+shift\+d|shift\+ctrl\+d/);
+        if (alternate) assert.match(footer, /^f8 отправить/);
+        else assert.doesNotMatch(footer, /отправить|✓/);
+        waitingRemap(panel, before);
+        panel.keys(alternate ? '\x1b[19~' : '\x1b[27u');
+        await finishedRemap(panel, before, alternate ? markedAnswer : cancelledAnswer,
+          alternate ? [checkRemap, journal('Q?', askOptions, '["A"]')] : [checkRemap]);
+      }
+    }
   });
 
   await t.test('Space keeps one-way navigation through the whole list', async t => {
