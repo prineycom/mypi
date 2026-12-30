@@ -775,7 +775,7 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
   const threeCellGrapheme = 'किः';
   const open = (question: string, rows = 20, columns = 40, mode = 'tui', answers: (string | number | undefined)[] = [], preAborted = false, options = ['A', 'B'],
     sessionManager?: { getSessionFile(): string | undefined; getBranch?(): readonly unknown[] }, binding?: { id: string; key?: string }, multiSelect?: boolean,
-    overrides: Record<string, readonly string[]> = {}, kitty = false) => {
+    overrides: Record<string, readonly string[]> = {}, kitty = false, fullscreen = false) => {
     const inputs: unknown[][] = [], selects: unknown[][] = [];
     const seen: { opts?: unknown; renders: number; customs: number; finishes: number; reads: number; lifecycle: string[]; component?: any;
       sigint: ReturnType<typeof sigint>[]; failOn?: (phase: 'stop' | 'start' | 'full render' | 'finish') => void } =
@@ -863,7 +863,9 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
       'tui.editor.cursorLeft': ['left', 'ctrl+b'], 'tui.editor.cursorRight': ['right', 'ctrl+f'],
     };
     const getKeys = (id: string) => [...new Set(overrides[id] ?? defaults[id] ?? [])];
-    const askEditorHost = { Editor, CURSOR_MARKER: marker, visibleWidth: (grapheme: string) => grapheme === threeCellGrapheme ? 3 : cellWidth(grapheme), matchesKey };
+    const searchEvents: string[] = [];
+    const askEditorHost = { Editor, CURSOR_MARKER: marker, visibleWidth: (grapheme: string) => grapheme === threeCellGrapheme ? 3 : cellWidth(grapheme), matchesKey,
+      isViewportTUI: (tui: { terminal: typeof terminal }) => fullscreen && tui.terminal === terminal };
     const ctx = { hasUI: true, mode, askEditorHost, sessionManager: sessionManager && {
       getSessionFile: () => sessionManager.getSessionFile(),
       getBranch: sessionManager.getBranch && (() => { seen.reads++; return sessionManager.getBranch!(); }),
@@ -895,9 +897,15 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
     if (preAborted) controller.abort();
     const from = pi.emits.length;
     const result = tool.execute('call-1', { question, options, ...(multiSelect === undefined ? {} : { multiSelect }) }, controller.signal, undefined, ctx);
-    const keys = (...ids: string[]) => { for (const id of ids) seen.component.handleInput(id); };
+    const keys = (...ids: string[]) => {
+      for (const id of ids) {
+        if (fullscreen && getKeys('tui.altScreen.search').some(key => matchesKey(id, key))) searchEvents.push(id);
+        else seen.component.handleInput(id);
+      }
+    };
     const emits = () => pi.emits.slice(from);
-    return { result, inputs, selects, seen, controller, keys, emits, terminal, editors, marker, render: (width = terminal.columns) => seen.component.render(width) as string[] };
+    return { result, inputs, selects, seen, controller, keys, emits, terminal, editors, marker, searchEvents,
+      render: (width = terminal.columns) => seen.component.render(width) as string[] };
   };
   const hint = '↑↓ выбор · ←→ текст · Enter · Esc';
   const contextHint = '↑↓ выбор ←→ текст Enter Esc Tab агент';
@@ -1670,8 +1678,8 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
   const multiQuestion = 'Что приложить?';
   const attachments = ['Тесты', 'Снимок', 'Лог'];
   const upOption = 'tui.select.up', downOption = 'tui.select.down';
-  const openWithConfirm = (keys: readonly string[], multiSelect: boolean, bindings: Record<string, readonly string[]> = {}, kitty = false) =>
-    open('Q?', 20, 40, 'tui', [], false, undefined, messageBranch, undefined, multiSelect, { ...bindings, [enter]: keys }, kitty);
+  const openWithConfirm = (keys: readonly string[], multiSelect: boolean, bindings: Record<string, readonly string[]> = {}, kitty = false, fullscreen = false) =>
+    open('Q?', 20, 40, 'tui', [], false, undefined, messageBranch, undefined, multiSelect, { ...bindings, [enter]: keys }, kitty, fullscreen);
   const askOptions = ['A', 'B'];
   const checkRemap = multiCheck('Q?', askOptions);
   const markedAnswer = { answers: ['A'], custom: false };
@@ -1748,7 +1756,8 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
           panel.keys(back);
           assert.ok(panel.render().includes('› [x] A (рекомендую)'));
         }
-        panel.keys(...moves, '?', '\x1b[200~\r\x1b[201~');
+        const oldFallback = read?.[0] === 'a' ? 'b' : 'a';
+        panel.keys(...moves, '?', '\x1b[200~\r\x1b[201~', oldFallback, `\x1b[${oldFallback.charCodeAt(0)}u`);
         await settled();
         waitingRemap(panel, before);
         assert.equal(panel.editors.length, 0);
@@ -1851,6 +1860,71 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
         assert.ok(reasked.render().includes('› [x] B'));
         reasked.keys('x');
         await finishedRemap(reasked, beforeReask, cancelledAnswer, []);
+      }
+    }
+  });
+
+  await t.test('fullscreen search owns Space before the panel and leaves a reachable mark and confirmation', async t => {
+    const bindings = { 'tui.altScreen.search': ['space'], 'tui.altScreen.searchNext': ['x'], 'tui.altScreen.pageDown': ['enter'] };
+    const decision = journal('Q?', askOptions, '["A"]');
+    for (const kitty of [false, true]) {
+      for (const fullscreen of [false, true]) {
+        const before = pi.calls.length;
+        const panel = openWithConfirm(['enter'], true, bindings, kitty, fullscreen);
+        abortAfter(t, panel);
+        await settled();
+        const space = kitty ? '\x1b[32u' : ' ';
+        assert.equal(panel.seen.component.capturesViewportInput, true);
+        assert.match(panel.render(80).at(-1)!, fullscreen ? /x отметить/ : /Пробел отметить/);
+        panel.keys(space);
+        assert.deepEqual(panel.searchEvents, fullscreen ? [space] : []);
+        if (fullscreen) {
+          assert.ok(panel.render().includes('› [ ] A (рекомендую)'));
+          panel.keys(kitty ? '\x1b[120u' : 'x');
+        }
+        assert.ok(panel.render().includes('› [x] A (рекомендую)'));
+        assert.match(panel.render(80).at(-1)!, /Enter отправить/);
+        waitingRemap(panel, before);
+        panel.keys(kitty ? '\x1b[13u' : '\r');
+        await finishedRemap(panel, before, markedAnswer, [checkRemap, decision]);
+      }
+    }
+    for (const fullscreen of [false, true]) {
+      const before = pi.calls.length;
+      const panel = openWithConfirm(['space', 'tab'], true, bindings, false, fullscreen);
+      abortAfter(t, panel);
+      await settled();
+      panel.keys('x');
+      waitingRemap(panel, before);
+      assert.match(panel.render(80).at(-1)!, fullscreen ? /Tab отправить/ : /Пробел отправить/);
+      panel.keys('\t');
+      if (!fullscreen) {
+        assert.equal(panel.render()[0], messageTitle);
+        panel.keys('\x1b', ' ');
+      }
+      await finishedRemap(panel, before, markedAnswer, [checkRemap, decision]);
+    }
+  });
+
+  await t.test('confirmation hints do not advertise a key that cancels on LF', async t => {
+    for (const kitty of [false, true]) {
+      for (const [confirm, cancel, key, label, cancelInput] of [
+        [['ctrl+j', 'y'], 'enter', kitty ? '\x1b[106;5u' : 'y', kitty ? 'ctrl+j' : 'y', kitty ? '\x1b[13u' : '\n'],
+        [['enter'], 'ctrl+j', kitty ? '\x1b[13u' : '\r', 'Enter', kitty ? '\x1b[106;5u' : '\n'],
+      ] as const) {
+        for (const cancelling of [false, true]) {
+          const before = pi.calls.length;
+          const panel = openWithConfirm(confirm, true, { [escape]: [cancel] }, kitty);
+          abortAfter(t, panel);
+          await settled();
+          panel.keys(' ');
+          assert.ok(panel.render().includes('› [x] A (рекомендую)'));
+          assert.ok(panel.render(80).at(-1)!.startsWith(`${label} отправить`), panel.render(80).at(-1));
+          waitingRemap(panel, before);
+          panel.keys(cancelling ? cancelInput : key);
+          await finishedRemap(panel, before, cancelling ? cancelledAnswer : markedAnswer,
+            cancelling ? [checkRemap] : [checkRemap, journal('Q?', askOptions, '["A"]')]);
+        }
       }
     }
   });
@@ -2378,6 +2452,73 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
     panel.keys('tui.input.submit');
     editor.onSubmit!('Late submission after finish');
     await finishedRemap(panel, before, { answer: 'Два новых слова', custom: true }, [check, journal(question, attachments, 'Два новых слова')]);
+  });
+
+  await t.test('reader movement hints account for LF sharing the return binding', async t => {
+    for (const kitty of [false, true]) {
+      for (const [back, down, moveInput, moveLabel, backInput] of [
+        ['enter', ['ctrl+j', 'j'], kitty ? '\x1b[106;5u' : 'j', kitty ? 'ctrl+j' : 'j', kitty ? '\x1b[13u' : '\n'],
+        ['ctrl+j', ['enter'], kitty ? '\x1b[13u' : '\r', 'Enter', kitty ? '\x1b[106;5u' : '\n'],
+      ] as const) {
+        const before = pi.calls.length;
+        const check = multiCheck(question, attachments);
+        const panel = open(question, 8, 40, 'tui', [], false, attachments, messageBranch, undefined, true, {
+          [enter]: ['y'], [escape]: [back], [downOption]: down,
+        }, kitty);
+        abortAfter(t, panel);
+        await settled();
+        panel.keys(' ');
+        const list = panel.render();
+        panel.keys('\t');
+        const reader = panel.render();
+        assert.equal(reader[0], messageTitle);
+        assert.ok(reader.at(-1)!.split(' ').includes(`${moveLabel}↓`), reader.at(-1));
+        panel.keys(moveInput);
+        assert.deepEqual(panel.render().slice(1, -1), messageLines.slice(1, 5));
+        panel.keys(backInput);
+        assert.deepEqual(panel.render(), list);
+        waitingRemap(panel, before, [check]);
+        panel.keys('y');
+        await finishedRemap(panel, before, { answers: ['Тесты'], custom: false }, [check, journal(question, attachments, '["Тесты"]')]);
+      }
+    }
+  });
+
+  await t.test('only a usable return binding enables reading from the list or draft', async t => {
+    for (const back of [undefined, 'r']) {
+      const before = pi.calls.length;
+      const panel = openWithConfirm(['enter'], true, { [escape]: ['shift+escape', ...(back ? [back] : [])] });
+      abortAfter(t, panel);
+      await settled();
+      panel.keys(' ');
+      assert.ok(panel.render(80).includes('› [x] A (рекомендую)'));
+      if (back) assert.match(panel.render(80).at(-1)!, /\br\b/);
+      else assert.doesNotMatch(panel.render(80).at(-1)!, /Tab|shift\+escape/i);
+      panel.keys('\t');
+      if (back) {
+        assert.equal(panel.render()[0], messageTitle);
+        assert.match(panel.render(80).at(-1)!, /r к списку/);
+        panel.keys('\x1b[27;2u');
+        assert.equal(panel.render()[0], messageTitle);
+        panel.keys(back);
+      }
+      assert.ok(panel.render().includes('› [x] A (рекомендую)'));
+      panel.keys('\x1b[A', '\r', 'AB', altM, csiAltM);
+      assert.equal(panel.editors.length, 1);
+      if (back) {
+        assert.equal(panel.render()[0], messageTitle);
+        assert.match(panel.render(80).at(-1)!, /r к полю/);
+        assert.deepEqual(panel.editors[0]!.events, ['AB']);
+        panel.keys(back);
+      } else {
+        assert.notEqual(panel.render()[0], messageTitle);
+        assert.doesNotMatch(panel.render(80).at(-1)!, /Alt\+M/);
+        assert.deepEqual(panel.editors[0]!.events, ['AB', altM, csiAltM]);
+      }
+      waitingRemap(panel, before);
+      panel.keys('tui.input.submit');
+      await finishedRemap(panel, before, { answer: 'AB', custom: true }, [checkRemap, journal('Q?', askOptions, 'AB')]);
+    }
   });
 
   await t.test('the draft reader cannot open when Pi has disabled its return', async t => {

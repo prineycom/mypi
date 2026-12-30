@@ -36,18 +36,19 @@ interface AskEditorHost {
     selectList: Record<'selectedPrefix' | 'selectedText' | 'description' | 'scrollInfo' | 'noMatch', (text: string) => string>;
   }) => AskEditor;
   matchesKey(data: string, key: string): boolean;
+  isViewportTUI?(tui: AskTui): boolean;
   visibleWidth(text: string): number;
   CURSOR_MARKER: string;
 }
 
 async function loadEditorHost(): Promise<AskEditorHost> {
   const specifier: string = '@earendil-works/pi-tui';
-  const { Editor, matchesKey, visibleWidth, CURSOR_MARKER } = await import(specifier) as Partial<AskEditorHost>;
+  const { Editor, matchesKey, isViewportTUI, visibleWidth, CURSOR_MARKER } = await import(specifier) as Partial<AskEditorHost>;
   if (typeof Editor !== 'function' || typeof matchesKey !== 'function' || typeof visibleWidth !== 'function'
     || typeof CURSOR_MARKER !== 'string' || !CURSOR_MARKER) {
     throw new Error('Pi does not provide the mypi_ask editor');
   }
-  return { Editor, matchesKey, visibleWidth, CURSOR_MARKER };
+  return { Editor, matchesKey, visibleWidth, CURSOR_MARKER, ...(typeof isViewportTUI === 'function' ? { isViewportTUI } : {}) };
 }
 
 export interface AskContext {
@@ -217,7 +218,27 @@ function directListInput(key: string): string | undefined {
 }
 
 function keyIdentity(key: string): string {
-  return key.replace(/(^|\+)return$/, '$1enter').replace(/(^|\+)esc$/, '$1escape').split('+').sort().join('+');
+  return key.toLowerCase().replace(/(^|\+)return$/, '$1enter').replace(/(^|\+)esc$/, '$1escape').split('+').sort().join('+');
+}
+
+function panelKeys(kb: AskKeybindings, host: AskEditorHost, fullscreen: boolean) {
+  const search = 'tui.altScreen.search';
+  const delivered = (data: string) => !fullscreen || !kb.matches(data, search);
+  const searchKeys = fullscreen ? kb.getKeys(search).map(keyIdentity) : [];
+  const direct = (key: string) => {
+    const data = directListInput(key);
+    return data !== undefined && delivered(data) && host.matchesKey(data, key) ? data : undefined;
+  };
+  const usable = (key: string, owns: (data: string) => boolean, ownsName: (name: string) => boolean) => {
+    const data = directListInput(key);
+    if (data !== undefined) return direct(key) !== undefined && owns(data);
+    if (/\+(?:esc|escape)$/i.test(key) || (/\+clear$/i.test(key) && !/^(?:ctrl|shift)\+clear$/i.test(key))) return false;
+    const name = keyIdentity(key);
+    if (searchKeys.includes(name)) return false;
+    const shared = ['\t', '\n', '\r', '\x1b'];
+    return !shared.some(event => host.matchesKey(event, key) && (!delivered(event) || !owns(event))) && ownsName(name);
+  };
+  return { delivered, direct, usable };
 }
 
 function keyLabel(key: string): string {
@@ -241,16 +262,15 @@ function askComponent(question: string, list: string[], multiSelect: boolean, as
   host: AskEditorHost, done: (value: AskChoice, error?: Error) => void, signal: AbortSignal, editDraft?: EditDraft): AskComponent {
   let selection: ListState = { cursor: 0, marked: new Set() };
   const confirm = 'tui.select.confirm', cancel = 'tui.select.cancel', tab = 'tui.input.tab';
+  const keys = panelKeys(kb, host, multiSelect && host.isViewportTUI?.(tui) === true);
   const readerBindings = [
     [cancel, 'back'], ['tui.select.up', -1], ['tui.select.down', 1],
     ['tui.select.pageUp', 'pageUp'], ['tui.select.pageDown', 'pageDown'],
   ] as const;
-  const readerAction = (data: string) => readerBindings.find(([id]) => kb.matches(data, id))?.[1];
-  const readerKeys = multiSelect ? readerBindings.map(([id, action], index) => kb.getKeys(id).find(key => {
-    const data = directListInput(key);
-    return data !== undefined ? host.matchesKey(data, key) && readerAction(data) === action
-      : !readerBindings.slice(0, index).some(([earlier]) => kb.getKeys(earlier).some(other => keyIdentity(other) === keyIdentity(key)));
-  })) : [];
+  const readerAction = (data: string) => keys.delivered(data) ? readerBindings.find(([id]) => kb.matches(data, id))?.[1] : undefined;
+  const readerKeys = multiSelect ? readerBindings.map(([id, action]) => kb.getKeys(id).find(key => keys.usable(key,
+    data => readerAction(data) === action,
+    name => readerBindings.find(([id]) => kb.getKeys(id).some(key => keyIdentity(key) === name))?.[1] === action))) : [];
   const readerBack = readerKeys[0] === undefined ? undefined
     : keyLabel(readerKeys[0]) === 'Escape' ? 'Esc' : keyLabel(readerKeys[0]);
   const readerDirections = readerKeys.slice(1, 3).flatMap((key, i) => {
@@ -259,7 +279,7 @@ function askComponent(question: string, list: string[], multiSelect: boolean, as
   });
   const readerArrows = readerDirections.join(readerDirections.every(hint => hint.length === 1) ? '' : ' ');
   const readerPages = readerKeys.slice(3).filter(key => key !== undefined).map(keyLabel).join('/');
-  const canRead = (data: string) => assistantText !== undefined && !KEYBINDINGS.some(id => kb.matches(data, id));
+  const canRead = (data: string) => assistantText !== undefined && keys.delivered(data) && !KEYBINDINGS.some(id => kb.matches(data, id));
   const listCanRead = multiSelect && assistantText !== undefined && readerBack !== undefined && kb.getKeys(tab).length > 0;
   const listBindings = [
     ['up', 'tui.select.up'], ['down', 'tui.select.down'],
@@ -270,30 +290,30 @@ function askComponent(question: string, list: string[], multiSelect: boolean, as
   const listActions: { action: ListAction; keys: readonly string[]; matches(data: string): boolean }[] = multiSelect
     ? listBindings.filter(([action]) => action !== 'read' || listCanRead)
       .map(([action, id]) => ({ action, keys: kb.getKeys(id), matches: data => kb.matches(data, id) })) : [];
-  const matchesFor = (data: string) => listActions.filter(binding => binding.matches(data)).map(binding => binding.action);
-  const directKeys = listActions.flatMap(({ keys }) => keys.flatMap(key => {
-    const data = directListInput(key);
-    return data !== undefined && host.matchesKey(data, key) ? [{ key, data }] : [];
-  }));
-  const independentConfirm = listActions.some(({ action, keys }) => action === 'confirm' && directKeys.some(({ key, data }) => {
-    if (!keys.includes(key)) return false;
+  const matchesFor = (data: string) => keys.delivered(data)
+    ? listActions.filter(binding => binding.matches(data)).map(binding => binding.action) : [];
+  const independentConfirm = multiSelect && kb.getKeys(confirm).some(key => {
+    const data = keys.direct(key);
+    if (data === undefined) return false;
     const matches = matchesFor(data);
     return !matches.includes('read') && resolveListAction(matches, listCanRead, false) === 'confirm';
-  }));
+  });
   const actionFor = (data: string) => resolveListAction(matchesFor(data), listCanRead, independentConfirm);
-  const keysFor = (action: ListAction) => listActions.filter(binding => binding.action === action).flatMap(({ keys }) => keys.filter(key => {
-    const data = directListInput(key);
-    if (data !== undefined) return host.matchesKey(data, key) && actionFor(data) === action;
-    if (directKeys.some(({ data }) => host.matchesKey(data, key) && actionFor(data) !== action)) return false;
-    const sameKeys = listActions.filter(binding => binding.keys.some(other => keyIdentity(other) === keyIdentity(key)));
-    return resolveListAction(sameKeys.map(binding => binding.action), listCanRead, independentConfirm) === action;
-  }));
+  const keysFor = (action: ListAction) => listActions.filter(binding => binding.action === action).flatMap(binding => binding.keys.filter(key =>
+    keys.usable(key, data => actionFor(data) === action, name => {
+      const sameKeys = listActions.filter(binding => binding.keys.some(other => keyIdentity(other) === name));
+      return resolveListAction(sameKeys.map(binding => binding.action), listCanRead, independentConfirm) === action;
+    })));
+  const canReadDraft = (data: string) => (!multiSelect || readerBack !== undefined) && canRead(data);
   const altM = '\x1b[109;3u';
-  const draftReader = (!multiSelect || readerBack !== undefined) && canRead('\x1bm') && canRead(altM);
+  const draftReader = canReadDraft('\x1bm') && canReadDraft(altM);
   if (listCanRead && !keysFor('read').length && draftReader) {
     listActions.push({ action: 'read', keys: ['alt+m'], matches: data => host.matchesKey(data, 'alt+m') && canRead(data) });
   }
-  const toggleKey = multiSelect ? ['space', 'x', 'v'].find(key => actionFor(directListInput(key)!) === undefined) : undefined;
+  const toggleKey = multiSelect ? ['space', 'x', 'v'].find(key => {
+    const data = keys.direct(key);
+    return data !== undefined && actionFor(data) === undefined;
+  }) : undefined;
   if (toggleKey) listActions.push({ action: 'toggle', keys: [toggleKey], matches: data => host.matchesKey(data, toggleKey) });
   const labels = {
     confirm: keysFor('confirm').map(keyLabel),
@@ -578,7 +598,7 @@ function askComponent(question: string, list: string[], multiSelect: boolean, as
       } else if (editing && editor) {
         editorFailure = undefined;
         if (host.matchesKey(data, 'escape')) editing = false;
-        else if ((!multiSelect || readerBack !== undefined) && host.matchesKey(data, 'alt+m') && canRead(data)) read();
+        else if (host.matchesKey(data, 'alt+m') && canReadDraft(data)) read();
         else if (editDraft && kb.matches(data, 'app.editor.external')) {
           if (typeof editor.getExpandedText === 'function' && typeof editor.setText === 'function'
             && typeof tui.stop === 'function' && typeof tui.start === 'function' && typeof tui.requestRender === 'function') {
