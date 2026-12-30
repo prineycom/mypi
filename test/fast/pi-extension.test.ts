@@ -851,6 +851,8 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
         case 'down': return data === '\x1b[B';
         case 'right': return data === '\x1b[C';
         case 'left': return data === '\x1b[D';
+        case 'pageup': return data === '\x1b[5~';
+        case 'pagedown': return data === '\x1b[6~';
         case 'alt+m': return (!kitty && data === '\x1bm') || data === '\x1b[109;3u';
         default: return key.length === 1 && (data === key.toLowerCase() || data === `\x1b[${key.toLowerCase().charCodeAt(0)}u`);
       }
@@ -2318,6 +2320,81 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
   assert.equal(multiReading.seen.finishes, 1);
   assert.deepEqual(multiReading.emits(), pair);
   assert.deepEqual(pi.calls.slice(multiBeforeReading), [multiCheck(question, attachments), journal(question, attachments, '["Снимок","Лог"]')]);
+
+  await t.test('the multi-select reader advertises its remapped return and keeps the list and draft', async t => {
+    const before = pi.calls.length;
+    const check = multiCheck(question, attachments);
+    const panel = open(question, 8, 40, 'tui', [], false, attachments, messageBranch, undefined, true, {
+      [enter]: ['space', 'ctrl+i'], [escape]: ['r'], [upOption]: [], [downOption]: ['j'], [pageDown]: ['f'],
+    });
+    abortAfter(t, panel);
+    await settled();
+    panel.seen.component.focused = true;
+    panel.render();
+    panel.keys('j', 'x', '\x1b[C');
+    const list = panel.render();
+    assert.ok(list.includes('› [x] Снимок'));
+    panel.keys('\t');
+    const reader = panel.render();
+    assert.deepEqual(reader.slice(0, -1), [messageTitle, ...messageLines.slice(0, 4)]);
+    assert.match(reader.at(-1)!, /j↓.*f.*r к списку/);
+    assert.doesNotMatch(reader.at(-1)!, /Esc|↑↓/);
+    panel.keys('\x1b', '\x1b[A', '\x1b[B', '\x1b[6~', ' ', 'x', '\x1b[13u');
+    assert.deepEqual(panel.render(), reader);
+    panel.keys('j', 'f');
+    assert.deepEqual(panel.render().slice(1, -1), messageLines.slice(5, 9));
+    waitingRemap(panel, before, [check]);
+    panel.keys('r');
+    assert.deepEqual(panel.render(), list);
+    panel.keys('j', 'j', 'j', ' ');
+    const editor = panel.editors[0]!;
+    assert.deepEqual(editor.events, []);
+    panel.keys('Два', ' ', 'слова', ...Array<string>(5).fill('tui.editor.cursorLeft'));
+    assert.ok(panel.render().includes(`Два ${panel.marker}слова`));
+    const editorEvents = [...editor.events];
+    panel.keys(altM, ' ', 'x', '\x1b[13u', 'f');
+    editor.onSubmit!('Late submission while reading');
+    panel.terminal.columns = 24;
+    const fieldReader = panel.render();
+    assert.ok(fieldReader.every(line => cellWidth(line) <= 24));
+    assert.match(fieldReader.at(-1)!, /r к полю/);
+    assert.doesNotMatch(fieldReader.at(-1)!, /Esc/);
+    assert.deepEqual(editor.events, editorEvents);
+    assert.equal(editor.focused, false);
+    panel.keys('r', 'новых ');
+    assert.ok(panel.render().includes(`Два новых ${panel.marker}слова`));
+    assert.deepEqual(editor.frames.at(-1), { width: 24, focused: true });
+    panel.keys(fieldEscape);
+    editor.onSubmit!('Late submission from the list');
+    panel.terminal.columns = 40;
+    assert.ok(panel.render().includes('  [x] Снимок'));
+    assert.ok(panel.render().includes(tail(3)[3]!));
+    panel.keys(' ');
+    assert.deepEqual(panel.editors, [editor]);
+    assert.ok(panel.render().includes(`Два новых ${panel.marker}слова`));
+    assert.equal(panel.seen.customs, 1);
+    assert.equal(panel.seen.reads, 1);
+    waitingRemap(panel, before, [check]);
+    panel.keys('tui.input.submit');
+    editor.onSubmit!('Late submission after finish');
+    await finishedRemap(panel, before, { answer: 'Два новых слова', custom: true }, [check, journal(question, attachments, 'Два новых слова')]);
+  });
+
+  await t.test('the draft reader cannot open when Pi has disabled its return', async t => {
+    const before = pi.calls.length;
+    const panel = openWithConfirm(['enter'], true, { [escape]: [] });
+    abortAfter(t, panel);
+    await settled();
+    panel.keys(' ', '\x1b[A', '\r');
+    assert.equal(panel.editors.length, 1);
+    assert.doesNotMatch(panel.render().at(-1)!, /Alt\+M/);
+    panel.keys('AB', altM, csiAltM);
+    assert.notEqual(panel.render()[0], messageTitle);
+    assert.deepEqual(panel.editors[0]!.events, ['AB', altM, csiAltM]);
+    waitingRemap(panel, before);
+    panel.keys('tui.input.submit');
+    await finishedRemap(panel, before, { answer: 'AB', custom: true }, [checkRemap, journal('Q?', askOptions, 'AB')]);
+  });
 
   const collisions = ['Пример', choices[2]!, choices[3]!];
   const collisionBefore = pi.calls.length;

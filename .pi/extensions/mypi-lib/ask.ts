@@ -241,8 +241,26 @@ function askComponent(question: string, list: string[], multiSelect: boolean, as
   host: AskEditorHost, done: (value: AskChoice, error?: Error) => void, signal: AbortSignal, editDraft?: EditDraft): AskComponent {
   let selection: ListState = { cursor: 0, marked: new Set() };
   const confirm = 'tui.select.confirm', cancel = 'tui.select.cancel', tab = 'tui.input.tab';
+  const readerBindings = [
+    [cancel, 'back'], ['tui.select.up', -1], ['tui.select.down', 1],
+    ['tui.select.pageUp', 'pageUp'], ['tui.select.pageDown', 'pageDown'],
+  ] as const;
+  const readerAction = (data: string) => readerBindings.find(([id]) => kb.matches(data, id))?.[1];
+  const readerKeys = multiSelect ? readerBindings.map(([id, action], index) => kb.getKeys(id).find(key => {
+    const data = directListInput(key);
+    return data !== undefined ? host.matchesKey(data, key) && readerAction(data) === action
+      : !readerBindings.slice(0, index).some(([earlier]) => kb.getKeys(earlier).some(other => keyIdentity(other) === keyIdentity(key)));
+  })) : [];
+  const readerBack = readerKeys[0] === undefined ? undefined
+    : keyLabel(readerKeys[0]) === 'Escape' ? 'Esc' : keyLabel(readerKeys[0]);
+  const readerDirections = readerKeys.slice(1, 3).flatMap((key, i) => {
+    const [standard, arrow] = i === 0 ? ['up', '↑'] : ['down', '↓'];
+    return key === undefined ? [] : [key === standard ? arrow : keyLabel(key) + arrow];
+  });
+  const readerArrows = readerDirections.join(readerDirections.every(hint => hint.length === 1) ? '' : ' ');
+  const readerPages = readerKeys.slice(3).filter(key => key !== undefined).map(keyLabel).join('/');
   const canRead = (data: string) => assistantText !== undefined && !KEYBINDINGS.some(id => kb.matches(data, id));
-  const listCanRead = multiSelect && assistantText !== undefined && kb.getKeys(cancel).length > 0 && kb.getKeys(tab).length > 0;
+  const listCanRead = multiSelect && assistantText !== undefined && readerBack !== undefined && kb.getKeys(tab).length > 0;
   const listBindings = [
     ['up', 'tui.select.up'], ['down', 'tui.select.down'],
     ['questionBack', 'tui.editor.cursorLeft'], ['questionBack', 'tui.select.pageUp'],
@@ -271,7 +289,8 @@ function askComponent(question: string, list: string[], multiSelect: boolean, as
     return resolveListAction(sameKeys.map(binding => binding.action), listCanRead, independentConfirm) === action;
   }));
   const altM = '\x1b[109;3u';
-  if (listCanRead && !keysFor('read').length && canRead('\x1bm') && canRead(altM)) {
+  const draftReader = (!multiSelect || readerBack !== undefined) && canRead('\x1bm') && canRead(altM);
+  if (listCanRead && !keysFor('read').length && draftReader) {
     listActions.push({ action: 'read', keys: ['alt+m'], matches: data => host.matchesKey(data, 'alt+m') && canRead(data) });
   }
   const toggleKey = multiSelect ? ['space', 'x', 'v'].find(key => actionFor(directListInput(key)!) === undefined) : undefined;
@@ -436,9 +455,16 @@ function askComponent(question: string, list: string[], multiSelect: boolean, as
           if (title) out.push(theme.fg('accent', theme.bold(fit('Последнее сообщение агента', width))));
           out.push(...lines.slice(messageOffset, messageOffset + messageWin).map(line => fit(line, width)));
           if (hint) {
-            const back = editing ? 'Esc к полю' : 'Esc к списку';
-            const full = `↑↓ PgUp/PgDn · ${back}`;
-            out.push(dim(fit(cellWidth(full) <= width ? full : `↑↓ · ${back}`, width)));
+            if (multiSelect) {
+              const back = readerBack && `${readerBack} ${editing ? 'к полю' : 'к списку'}`;
+              const full = [[readerArrows, readerPages].filter(Boolean).join(' '), back].filter(Boolean).join(' · ');
+              const compact = [readerArrows, back].filter(Boolean).join(' · ');
+              out.push(dim([full, compact, back, readerBack].find(text => text !== undefined && cellWidth(text) <= width) ?? ''));
+            } else {
+              const back = editing ? 'Esc к полю' : 'Esc к списку';
+              const full = `↑↓ PgUp/PgDn · ${back}`;
+              out.push(dim(fit(cellWidth(full) <= width ? full : `↑↓ · ${back}`, width)));
+            }
           }
         }
         cachedWidth = width;
@@ -459,7 +485,7 @@ function askComponent(question: string, list: string[], multiSelect: boolean, as
           out.push(...editorLines.slice(start, start + space));
           if (hint) {
             const full = 'Esc к списку · Alt+M агент';
-            const editorHint = canRead('\x1bm') && canRead('\x1b[109;3u')
+            const editorHint = draftReader
               ? (cellWidth(full) <= width ? full : 'Esc · Alt+M агент') : 'Esc к списку';
             const warning = editorFailure === 'cleanup' ? 'Не удалось удалить временный файл' : 'Сбой редактора · текст не изменён';
             out.push(dim(fit(editorFailure ? warning : editorHint, width)));
@@ -545,16 +571,14 @@ function askComponent(question: string, list: string[], multiSelect: boolean, as
     handleInput(data: string): void {
       if (finished || signal.aborted || busy) return;
       if (reading) {
-        if (kb.matches(data, 'tui.select.cancel')) { reading = false; messageMoves.length = 0; }
-        else if (kb.matches(data, 'tui.select.up')) messageMoves.push(-1);
-        else if (kb.matches(data, 'tui.select.down')) messageMoves.push(1);
-        else if (kb.matches(data, 'tui.select.pageUp')) messageMoves.push('pageUp');
-        else if (kb.matches(data, 'tui.select.pageDown')) messageMoves.push('pageDown');
-        else return;
+        const action = readerAction(data);
+        if (action === undefined) return;
+        if (action === 'back') { reading = false; messageMoves.length = 0; }
+        else messageMoves.push(action);
       } else if (editing && editor) {
         editorFailure = undefined;
         if (host.matchesKey(data, 'escape')) editing = false;
-        else if (host.matchesKey(data, 'alt+m') && canRead(data)) read();
+        else if ((!multiSelect || readerBack !== undefined) && host.matchesKey(data, 'alt+m') && canRead(data)) read();
         else if (editDraft && kb.matches(data, 'app.editor.external')) {
           if (typeof editor.getExpandedText === 'function' && typeof editor.setText === 'function'
             && typeof tui.stop === 'function' && typeof tui.start === 'function' && typeof tui.requestRender === 'function') {
