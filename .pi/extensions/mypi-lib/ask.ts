@@ -133,7 +133,7 @@ function clean(text: string): string {
     .replace(/\t/g, '  ').replace(/[\x00-\x09\x0b-\x1f\x7f-\x9f]/g, '');
 }
 
-type QuestionPart = { text: string; target?: string };
+type QuestionPart = { text: string; link?: { raw: string; wire: string } };
 
 function urlTarget(raw: string): string | undefined {
   if (raw.length > 8192 || /[\s\x00-\x1f\x7f-\x9f\\<>"`{}|\p{Cs}]|%(?![\da-f]{2})/iu.test(raw)) return;
@@ -145,6 +145,15 @@ function urlTarget(raw: string): string | undefined {
     if (!hostname || (protocol !== 'http:' && protocol !== 'https:')) return;
     if (/^\d+(?:\.\d+){3}$/.test(hostname) && hostname !== host) return;
     return raw;
+  } catch { return; }
+}
+
+function terminalTarget(raw: string): string | undefined {
+  const wire = raw.replaceAll('\u0e33', '%E0%B8%B3').replaceAll('\u0eb3', '%E0%BA%B3');
+  if (raw.length > 8192 || wire.length > 8192 || /[\x00-\x1f\x7f-\x9f]/.test(wire)) return;
+  if (wire === raw) return raw;
+  try {
+    if (new URL(wire).href === new URL(raw).href) return wire;
   } catch { return; }
 }
 
@@ -263,9 +272,10 @@ function questionParts(question: string): QuestionPart[] {
       const text = clean(label);
       const target = targetStart === labelEnd + 2 && text.trim() && !/[\[\]]/.test(label)
         ? urlTarget(source.slice(targetStart, targetEnd)) : undefined;
-      if (target) {
+      const wire = target && terminalTarget(target);
+      if (target && wire) {
         addText(source.slice(from, start));
-        parts.push({ text, target });
+        parts.push({ text, link: { raw: target, wire } });
         from = targetEnd + 1;
         next = afterLink(from, start);
       } else next = endOfWord(targetEnd + 1);
@@ -280,10 +290,11 @@ function questionParts(question: string): QuestionPart[] {
     const end = wrapped ?? endOfWord(start);
     const raw = source.slice(start, end);
     const target = wrapped !== undefined ? urlTarget(raw) : urlQuote.test(source.slice(token, start)) ? undefined : urlTarget(bareUrl(raw));
-    next = wrapped === undefined ? end : target ? afterLink(end, start) : endOfWord(end);
-    if (!target) continue;
+    const wire = target && terminalTarget(target);
+    next = wrapped === undefined ? end : wire ? afterLink(end, start) : endOfWord(end);
+    if (!target || !wire) continue;
     addText(source.slice(from, start));
-    parts.push({ text: target, target });
+    parts.push({ text: target, link: { raw: target, wire } });
     from = start + target.length;
   }
   addText(source.slice(from));
@@ -375,7 +386,7 @@ function questionCells(parts: QuestionPart[], visibleWidth: AskEditorHost['visib
   for (const { segment: text, index } of graphemes.segment(parts.map(part => part.text).join(''))) {
     if (text === '\n') { lines.push([]); continue; }
     while (index >= end) end += parts[++part]!.text.length;
-    const link = parts[part]!.target && index + text.length <= end ? parts[part] : undefined;
+    const link = parts[part]!.link && index + text.length <= end ? parts[part] : undefined;
     lines.at(-1)!.push({ text, width: visibleWidth(text), ...(link ? { link } : {}) });
   }
   return lines;
@@ -386,7 +397,7 @@ function renderQuestionLine(line: QuestionCell[], width: number, hyperlinks: boo
   if (line.some(cell => cell.width > width)) return '…';
   let out = '', text = '', visible = false, active: QuestionPart | undefined;
   const flush = () => {
-    out += active?.target && visible ? `\x1b]8;;${active.target}\x07${text}\x1b]8;;\x07` : text;
+    out += active?.link && visible ? `\x1b]8;;${active.link.wire}\x07${text}\x1b]8;;\x07` : text;
   };
   for (const cell of line) {
     const link = hyperlinks ? cell.link : undefined;

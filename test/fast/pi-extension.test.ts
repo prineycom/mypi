@@ -853,7 +853,36 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
     '\x1b]8;;https://example.test/0123456789012345678?q=a%2Fb&n=2#tail\x07https://example.test/0123456789012345678\x1b]8;;\x07',
     '\x1b]8;;https://example.test/0123456789012345678?q=a%2Fb&n=2#tail\x07?q=a%2Fb&n=2#tail\x1b]8;;\x07',
     '  Текст без ссылки', '', ...tail(0), hint]);
+  const oscPairs = (frame: readonly string[]) => frame.flatMap(line => [...line.matchAll(/\x1b\]8;;([^\x00-\x1f\x7f-\x9f]+)\x07([^\x00-\x1f\x7f-\x9f]+)\x1b\]8;;\x07/g)]);
+  const piOutput = (frame: readonly string[]) => frame.map(line => line.replaceAll('\u0e33', '\u0e4d\u0e32').replaceAll('\u0eb3', '\u0ecd\u0eb2'));
+  assert.deepEqual(oscPairs(piOutput(linkedFrame)).map(([, target]) => target), [longUrl, longUrl]);
+  const foldedCases = [
+    ['https://example.test/คำ', 'https://example.test/ค%E0%B8%B3'],
+    ['https://example.test/ຳ?q=ำ#ຳ', 'https://example.test/%E0%BA%B3?q=%E0%B8%B3#%E0%BA%B3'],
+  ] as const;
+  const folded = open(foldedCases.map(([raw]) => raw).join('\n'));
+  const foldedFrame = folded.render();
+  folded.keys('tui.select.cancel');
+  assert.deepEqual((await folded.result).details, { answer: null, cancelled: true });
+  assert.deepEqual(oscPairs(foldedFrame).map(([, , label]) => label), foldedCases.map(([raw]) => raw));
+  const delivered = oscPairs(piOutput(foldedFrame)).map(([, target]) => target!);
+  assert.deepEqual(delivered.map(target => new URL(target).href), foldedCases.map(([raw]) => new URL(raw).href));
+  assert.deepEqual(delivered, foldedCases.map(([, wire]) => wire));
+  assert.deepEqual(foldedFrame, ['Вопрос', ...foldedCases.map(([raw, wire]) => `\x1b]8;;${wire}\x07${raw}\x1b]8;;\x07`), '', ...tail(0), hint]);
+  const wireLimit = 'https://example.test/' + 'x'.repeat(8162) + 'ำ';
+  const wireBoundary = open(`[At limit](${wireLimit})\n[Over-limit](${wireLimit}x)`, 20, 96);
+  const wireFrame = wireBoundary.render();
+  wireBoundary.keys('tui.select.cancel');
+  assert.deepEqual((await wireBoundary.result).details, { answer: null, cancelled: true });
+  const wireAtLimit = 'https://example.test/' + 'x'.repeat(8162) + '%E0%B8%B3';
+  assert.equal(wireAtLimit.length, 8192);
+  assert.deepEqual(oscPairs(piOutput(wireFrame)).map(([, target, label]) => [target, label]), [[wireAtLimit, 'At limit']]);
+  assert.equal(wireFrame[1], `\x1b]8;;${wireAtLimit}\x07At limit\x1b]8;;\x07`);
+  assert.equal(wireFrame[2], '[Over-limit](https://example.test/' + 'x'.repeat(62));
+  assert.ok(wireFrame.slice(2).every(line => !line.includes('\x1b')));
   const cases = [
+    ['https://example.test/отчёт?q=a%2f+b&q=%E0%B8%B3#%E0%BA%B3',
+      '\x1b]8;;https://example.test/отчёт?q=a%2f+b&q=%E0%B8%B3#%E0%BA%B3\x07https://example.test/отчёт?q=a%2f+b&q=%E0%B8%B3#%E0%BA%B3\x1b]8;;\x07'],
     ['See (HTTP://Example.test/a(b)?x=1#ok).', 'See (\x1b]8;;HTTP://Example.test/a(b)?x=1#ok\x07HTTP://Example.test/a(b)?x=1#ok\x1b]8;;\x07).'],
     ['"https://example.test/a!"', '"\x1b]8;;https://example.test/a!\x07https://example.test/a!\x1b]8;;\x07"'],
     ['Открыть (https://example.test/a(b)?v=1#top)?',
@@ -875,7 +904,7 @@ test('pi extension mypi_ask in the TUI shows an inline panel with a scrollable q
       'https://example.test/%ZZ(https://nested.test) https://a.test/?q= bad'],
     ['Safe\x1b]8;;https://hidden.test\x1b\\.\x90 https://hidden.test\x9c\x7f\x1b[\nNext\x1b]8;; https://hidden.test', 'Safe.\nNext'],
   ];
-  const unsafeLinks = open(cases.map(([raw]) => raw).join('\n'), 36, 96);
+  const unsafeLinks = open(cases.map(([raw]) => raw).join('\n'), 39, 96);
   assert.deepEqual(unsafeLinks.render().slice(1, -6), cases.flatMap(([, line]) => line!.split('\n')));
   unsafeLinks.keys('tui.select.cancel');
   assert.deepEqual((await unsafeLinks.result).details, { answer: null, cancelled: true });
