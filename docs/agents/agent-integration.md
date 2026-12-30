@@ -45,15 +45,22 @@ Read when: starting, configuring or diagnosing Claude Code or Pi in this checkou
   and keyboard hint stay visible while the question scrolls if there is room. In very short
   terminals the panel drops spacing and the heading first; if not all options fit, ↑/↓
   move through the list and keep the selected option in view, even when nothing else fits.
-  Plain HTTP(S) URLs and simple Markdown link labels in the question above the list
-  or draft are clickable when Pi detects hyperlink support. Every visible fragment
-  of a wrapped link points to the complete original URL. Clicking opens the link
-  without answering or closing the question. In regular mode the terminal handles
-  clicks and may require a modifier; in fullscreen Pi handles link clicks. To use
-  Ghostty's own link handling in fullscreen, hold Shift+Command on macOS or Shift+Ctrl
-  on Linux; these are Ghostty gestures, not Pi bindings. Clicks depend on the whole
-  terminal path, including SSH and multiplexers, which can interfere with capability
-  detection or mouse handling. Without detected support the link text remains readable.
+  The visible question above the list or draft supports standalone HTTP(S) URLs and
+  simple Markdown links such as `[Summary](https://example.test/report)`, with no spaces
+  in the destination. The label only sets the displayed text; each visible fragment of a
+  wrapped link points to the complete original destination, including its query and fragment. To preserve that destination
+  through Pi's rendering, the extension percent-encodes just U+0E33 (Thai) and U+0EB3
+  (Lao) in the terminal target without changing the displayed characters. If the exact
+  destination cannot be verified, the source URL or terminal target exceeds 8,192
+  UTF-16 code units, or Pi does not detect hyperlink support, the text remains readable
+  without a link.
+  Options, draft text and the assistant-message view are not linked by the panel.
+  Clicking a link does not submit an answer or close the question. In regular mode the
+  terminal handles clicks and may require a modifier; in fullscreen Pi handles link
+  clicks. To use Ghostty's own link handling in fullscreen, hold Shift+Command on macOS
+  or Shift+Ctrl on Linux; these are Ghostty gestures, not Pi bindings. Clicks depend on
+  the whole terminal path, including SSH and multiplexers, which can interfere with
+  capability detection or mouse handling.
   The conversation stays above the panel; the list does not repeat the assistant's message.
   Tab from the list opens the visible text before the tool call in the current assistant
   message. If there is none, it opens the latest earlier assistant message with visible
