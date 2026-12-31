@@ -7,6 +7,8 @@ import { hostname, tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { openDatabase } from '../../src/infrastructure/database/database.js';
 import { resolveStatePath } from '../../src/app/create-app.js';
+import { localBackend, sessionRunner } from '../../src/app/backend.js';
+import { askCheck } from '../../src/app/question-check.js';
 import { run as runInProcess } from '../../src/cli/run.js';
 import { parseCommand } from '../../src/cli/command.js';
 import { fromWork, toolsPath, systemPath } from '../support/work.js';
@@ -471,6 +473,100 @@ test('real CLI journal add --kind writes a typed record and journal read --type 
   const entries = JSON.parse(read.stdout) as { event_type: string; text: string; data: unknown }[];
   assert.deepEqual(entries.map(e => [e.event_type, e.text, e.data]),
     [['milestone', 'milestone: PR открыт — https://example.test/pr/1', { what: 'PR открыт', link: 'https://example.test/pr/1' }]]);
+  const decision = { by: 'engineer', question: 'Which?\n\nWhy?', options: ['A', 'B'], session: 's1', call: 'mypi_ask:call-1', reason: 'token=outer-synthetic' };
+  const chosenParts = { multiSelect: true, selected: ['B'], answer: '  line one\n\n| " \\ line two  ', custom: true,
+    notes: 'token=synthetic-secret" \\ first\nsecond' };
+  const writeDecision = (data: unknown, scope = 'task:MP-1') => setup(['journal', 'add', '--kind', 'decision', '--data', JSON.stringify(data), '-s', scope]);
+  const decisions = (scope: string) => setup(['journal', 'read', '--type', 'decision', '-s', scope]) as Promise<{ data: Record<string, unknown>; text: string }[]>;
+  assert.match((await writeDecision({ ...decision, chosenParts }) as { saved: string }).saved, /^\d+$/);
+  await assert.rejects(writeDecision({ ...decision, chosen: 'B' }), /already recorded/i);
+  await assert.rejects(writeDecision({ ...decision, chosenParts }, 'project:MP'), /already recorded/i);
+  assert.deepEqual(await decisions('global'), []);
+  const literal = JSON.stringify({ answer: 'Looks structured', custom: true, notes: 'but is not' });
+  await writeDecision({ ...decision, session: 's2', chosen: literal });
+  await writeDecision({ by: 'engineer', question: 'Old?', options: ['A', 'B'], chosen: 'B' });
+  for (const malformed of [
+    { ...decision, chosenParts, chosen: 'A' }, { ...decision, chosenParts: { ...chosenParts, selected: [] } },
+    { ...decision, chosenParts: { ...chosenParts, unexpected: true } }, { ...decision, chosenParts: { ...chosenParts, notes: { text: 'x' } } },
+    { ...decision, chosenParts: { ...chosenParts, custom: false } }, { ...decision, chosenParts, by: 'lead' },
+    { ...decision, chosenParts, call: 'not-mypi' }, { ...decision, chosenParts, session: undefined },
+  ]) await assert.rejects(writeDecision({ ...malformed, call: malformed.call === decision.call ? 'mypi_ask:malformed' : malformed.call }), /invalid/i);
+  const stored = await decisions('task:MP-1');
+  assert.equal(stored.length, 3);
+  const compound = stored.find(e => e.data['session'] === 's1')!;
+  const safeParts = { ...chosenParts, notes: 'token=[redacted]" \\ first\nsecond' };
+  assert.deepEqual(JSON.parse(compound.data['chosen'] as string), safeParts);
+  assert.deepEqual(compound.data, { ...decision, reason: 'token=[redacted]', chosen: JSON.stringify(safeParts) });
+  assert.equal(compound.text, `decision (engineer): ${decision.question}\noptions: A | B\nchosen: ${JSON.stringify(safeParts)}\nreason: token=[redacted]`);
+  assert.doesNotMatch(JSON.stringify(stored), /synthetic-secret|outer-synthetic/);
+  assert.equal(stored.find(e => e.data['session'] === 's2')?.data['chosen'], literal);
+  assert.equal(stored.find(e => e.data['session'] === undefined)?.data['chosen'], 'B');
+  const home = join(root, 'home');
+  writeFileSync(join(home, 'projects', 'one', 'project', 'flow.json'), '{"questionCheckThreshold":0.7}');
+  const backend = localBackend(resolveStatePath(env, dir), home);
+  const runner = sessionRunner(backend);
+  const nativeId = 'replay';
+  assert.deepEqual(await runner.run('session_save', { agent: 'pi', nativeId, device: runner.device, candidateKey: 'MP-1', fork: false,
+    otherLive: [], own: [] }), { key: 'MP-1', registered: true });
+  const question = 'Continue?', options = ['A', 'B'], call = 'mypi_ask:replay';
+  await writeDecision({ by: 'engineer', question, options, session: nativeId, call, chosen: 'B' });
+  const beforeReplay = await decisions('task:MP-1');
+  let jevChecks = 0;
+  const check = (call: string, id: string | undefined) => askCheck(runner, backend, home, {
+    name: 'ask_check', agent: 'pi', ...(id === undefined ? {} : { nativeId: id }), question, options, call,
+  }, {
+    apiKey: () => 'fake-key', readFile: () => undefined,
+    fetch: async () => {
+      jevChecks++;
+      return Response.json({ answers: { continue: { noul: 0.95 }, product_fork: { noul: 0.05 } } });
+    },
+  });
+  const reason = 'jev: continue 0.95 > t 0.7; product_fork 0.05 ≤ 0.3';
+  const fresh = 'mypi_ask:  fresh/1  ';
+  assert.deepEqual(await check(fresh, nativeId), { ask: false, chosen: 'A', reason });
+  assert.deepEqual(await check(call, nativeId), { ask: true, error: 'journal-failed' });
+  assert.deepEqual(await check('mypi_ask:unbound', 'missing'), { ask: true, error: 'journal-failed' });
+  const afterReplay = await decisions('task:MP-1');
+  assert.deepEqual(afterReplay.filter(e => e.data['call'] !== fresh), beforeReplay);
+  assert.deepEqual(afterReplay.filter(e => e.data['call'] === fresh).map(e => e.data),
+    [{ by: 'question_check', question, options, session: nativeId, call: fresh, chosen: 'A', reason }]);
+  const maskedId = 'mypi_' + '0'.repeat(40);
+  assert.deepEqual(await runner.run('session_save', { agent: 'pi', nativeId: maskedId, device: runner.device, candidateKey: 'MP-1', fork: false,
+    otherLive: [], own: [] }), { key: 'MP-1', registered: true });
+  for (const [field, session, call] of [['session', maskedId, 'mypi_ask:masked-session'], ['call', nativeId, 'mypi_ask:' + maskedId]] as const) {
+    await t.test(`marked Pi decisions refuse a ${field} that redaction would change`, async () => {
+      const before = await decisions('task:MP-1');
+      const engineer = writeDecision({ by: 'engineer', question, options, session, call, chosen: 'B' });
+      await engineer.catch(() => {});
+      const verdict = await check(call, session);
+      const after = await decisions('task:MP-1');
+      assert.deepEqual({ verdict, added: after.length - before.length }, { verdict: { ask: true, error: 'journal-failed' }, added: 0 });
+      await assert.rejects(engineer, { message: 'The mypi_ask decision identity cannot be recorded' });
+      assert.deepEqual(after, before);
+    });
+  }
+  for (const [label, session, call] of [
+    ['empty call ID', nativeId, 'mypi_ask:'], ['blank call ID', nativeId, 'mypi_ask: \t\n '],
+    ['absent session', undefined, 'mypi_ask:no-session'], ['empty session', '', 'mypi_ask:empty-session'],
+    ['blank session', ' \t\n ', 'mypi_ask:blank-session'],
+  ] as const) {
+    await t.test(`marked Pi decisions refuse ${label}`, async () => {
+      const before = await decisions('task:MP-1');
+      const beforeChecks = jevChecks;
+      const verdict = await check(call, session);
+      const data = { by: 'engineer', question, options, session, call };
+      const simple = await writeDecision({ ...data, chosen: 'B' }).then(() => 'saved', () => 'rejected');
+      const compound = await writeDecision({ ...data, chosenParts }).then(() => 'saved', () => 'rejected');
+      const after = await decisions('task:MP-1');
+      assert.deepEqual({ verdict, simple, compound, added: after.length - before.length, checked: jevChecks - beforeChecks },
+        { verdict: { ask: true, error: 'journal-failed' }, simple: 'rejected', compound: 'rejected', added: 0, checked: 0 });
+      assert.deepEqual(after, before);
+    });
+  }
+  const beforeUnbound = await decisions('task:MP-1');
+  assert.deepEqual(await setup(['ask', 'check', '--call', 'mypi_ask:no-agent', '--question', question, '--options', JSON.stringify(options)]),
+    { ask: true, error: 'journal-failed' });
+  assert.deepEqual(await decisions('task:MP-1'), beforeUnbound);
   for (const args of [['--kind', 'milestone', '--data', '[1]'], ['--kind', 'bogus', '--data', '{}'], ['text', '--kind', 'milestone', '--data', '{"what":"x"}']]) {
     const refused = run(['journal', 'add', ...args, '-s', 'task:MP-1']);
     assert.equal(refused.status, 1, args.join(' '));

@@ -1,7 +1,8 @@
 import { chmodSync, existsSync, mkdirSync, rmSync, statSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
-import { registerAsk } from './ask.js';
-import type { AskEvents, AskTool } from './ask.js';
+import { registerAsk, RPIV_CONFLICT } from './ask.js';
+import type { AskTool } from './ask.js';
+import type { AskEvents, RpivTool } from './rpiv.js';
 import { completionSource, openCompletions, scopeCodes } from './open-completions.js';
 import type { CompletionItem, OpenCatalog } from './open-completions.js';
 
@@ -24,7 +25,7 @@ export interface ExtensionAPI {
   unregisterMcpServer(name: string): void;
   registerCommand(name: string, command: { description: string; handler: (args: string, ctx: ExtensionContext) => Promise<void>;
     getArgumentCompletions?: (prefix: string) => Promise<CompletionItem[] | null> }): void;
-  exec(command: string, args: string[], options: { cwd: string; timeout: number }): Promise<{ code: number; killed?: boolean; stderr: string; stdout: string }>;
+  exec(command: string, args: string[], options: { cwd: string; timeout: number; signal?: AbortSignal }): Promise<{ code: number; killed?: boolean; stderr: string; stdout: string }>;
   sendUserMessage(content: string, options?: { expandPromptTemplates?: boolean; deliverAs?: 'steer' | 'followUp' }): void;
   on(name: 'session_start', handler: (event: { reason: string }, ctx: ExtensionContext) => Promise<void>): void;
   on(name: 'session_shutdown', handler: (event: { reason: string }) => Promise<void>): void;
@@ -35,7 +36,9 @@ export interface ExtensionAPI {
   on(name: 'agent_settled', handler: (event: unknown, ctx: ExtensionContext) => Promise<void>): void;
   on(name: 'ui_prompt_start', handler: (event: { kind: string; title?: string }) => Promise<void>): void;
   on(name: 'input', handler: (event: { text: string; images?: unknown[]; source: 'interactive' | 'rpc' | 'extension' }) => Promise<{ action: 'continue' } | { action: 'transform'; text: string; images?: unknown[] }>): void;
+  on(name: 'tool_call', handler: (event: { toolName: string }) => Promise<{ block: true; reason: string } | undefined>): void;
   registerTool(tool: AskTool): void;
+  getAllTools(): { name: string }[];
   events: AskEvents;
 }
 
@@ -67,18 +70,18 @@ function scopeReference(key: string): string {
 }
 
 export function install(pi: ExtensionAPI, root: string, serve: ServeEvents, runtime: string | undefined, pid = process.pid,
-  runCli: RunCli = unavailable, now: () => number = Date.now): void {
+  runCli: RunCli = unavailable, now: () => number = Date.now, rpiv: RpivTool | Error = new Error('RPIV: no question definition was loaded')): void {
   const server = join(root, 'dist/src/mcp/main.js');
   const cli = join(root, 'dist/src/cli/main.js');
   if (!existsSync(server) || !existsSync(cli)) throw new Error('mypi is not built. Run mise exec -- pnpm build in the engine checkout.');
-  const register = async (ctx: ExtensionContext, session: string, fork: boolean, socket?: string): Promise<string | undefined> => {
+  const register = async (ctx: ExtensionContext, session: string, fork: boolean, socket?: string): Promise<{ key: string; registered: boolean } | undefined> => {
     const name = ctx.sessionManager.getSessionName();
     try {
       const result = await pi.exec('node', [cli, 'session', 'register', '--agent', 'pi', '--pid', String(pid), '--native-id', session,
         ...(name ? ['--name', name] : []), ...(fork ? ['--fork'] : []), ...(socket === undefined ? [] : ['--socket', socket])],
         { cwd: root, timeout: 5000 });
       if (result.code !== 0 || result.killed) throw new Error(result.stderr.trim().slice(0, 500) || 'timeout or nonzero exit');
-      return (JSON.parse(result.stdout) as { key: string }).key;
+      return JSON.parse(result.stdout) as { key: string; registered: boolean };
     } catch (error) {
       if (ctx.hasUI) ctx.ui.notify(`mypi session registration failed: ${error instanceof Error ? error.message : String(error)}. This session is not in the mypi registry.`, 'warning');
       return undefined;
@@ -88,6 +91,10 @@ export function install(pi: ExtensionAPI, root: string, serve: ServeEvents, runt
   let loaded: string | undefined;
   let context = '';
   let key: string | undefined;
+  let askSession: { id: string; signal: AbortSignal; key: string } | undefined;
+  let askLifetime: AbortController | undefined;
+  const conflict = () => pi.getAllTools().some(tool => tool.name === 'ask_user_question');
+  pi.on('tool_call', async event => event.toolName === 'ask_user_question' ? { block: true, reason: RPIV_CONFLICT } : undefined);
   const catalog = completionSource(async () => {
     try {
       const [projects, tasks] = await Promise.all([
@@ -135,6 +142,10 @@ export function install(pi: ExtensionAPI, root: string, serve: ServeEvents, runt
     since = ctx.sessionManager.getLeafId() ?? undefined;
     reminded = false;
     const session = ctx.sessionManager.getSessionId();
+    askLifetime?.abort();
+    askSession = undefined;
+    const lifetime = new AbortController();
+    askLifetime = lifetime;
     if (registered !== session) {
       if (registered !== undefined) pi.unregisterMcpServer('mypi');
       pi.registerMcpServer('mypi', {
@@ -145,7 +156,12 @@ export function install(pi: ExtensionAPI, root: string, serve: ServeEvents, runt
       registered = session;
     }
     const fork = event.reason === 'startup' && Boolean(ctx.sessionManager.getHeader()?.parentSession);
-    key = await register(ctx, session, fork);
+    const registration = await register(ctx, session, fork);
+    if (lifetime.signal.aborted || ctx.sessionManager.getSessionId() !== session) return;
+    key = typeof registration?.key === 'string' ? registration.key : undefined;
+    if (registration?.registered === true && key !== undefined && /^(?:[A-Z]+(?:-[1-9][0-9]*)?|[a-z0-9]+(?:[._-][a-z0-9]+)*)$/.test(key)) {
+      askSession = { id: session, key, signal: lifetime.signal };
+    }
     if (loaded !== session) {
       context = '';
       let text: string;
@@ -172,7 +188,7 @@ export function install(pi: ExtensionAPI, root: string, serve: ServeEvents, runt
       const { dev, ino } = statSync(path);
       socket.dev = dev;
       socket.ino = ino;
-      if (await register(ctx, session, fork, path) !== undefined) {
+      if ((await register(ctx, session, fork, path))?.key !== undefined) {
         subscription?.abort();
         const ctl = subscription = new AbortController();
         void runCli([cli, 'session', 'subscribe', '--pid', String(pid)], { cwd: root, signal: ctl.signal, onLine: () => undefined }).catch(() => undefined);
@@ -252,6 +268,9 @@ export function install(pi: ExtensionAPI, root: string, serve: ServeEvents, runt
       { cwd: root, timeout: 5000 }).catch(() => undefined);
   });
   pi.on('session_shutdown', async event => {
+    askLifetime?.abort();
+    askLifetime = undefined;
+    askSession = undefined;
     subscription?.abort();
     subscription = undefined;
     const open = socket;
@@ -337,20 +356,39 @@ export function install(pi: ExtensionAPI, root: string, serve: ServeEvents, runt
       pi.sendUserMessage(('/skill:grill ' + args.trim()).trim(), { expandPromptTemplates: true });
     },
   });
-  registerAsk(pi, async d => {
-    if (key === undefined || registered === undefined) return;
-    await pi.exec('node', [cli, 'journal', 'add', '--kind', 'decision', '--data', JSON.stringify({ by: 'engineer', question: d.question, options: d.options,
-      chosen: d.answer, session: registered }), '-s', scopeReference(key)], { cwd: root, timeout: 5000 });
-  }, ({ toolCallId, question, options, file }) => {
-    if (registered === undefined) return undefined;
-    const id = registered;
-    return (async () => {
-      const result = await pi.exec('node', [cli, 'ask', 'check', '--agent', 'pi', '--native-id', id, '--call', toolCallId, '--question', question,
-        '--options', JSON.stringify(options), ...(file ? ['--file', file] : [])], { cwd: root, timeout: 20000 });
-      if (result.code !== 0 || result.killed) return undefined;
-      const verdict = JSON.parse(result.stdout) as { ask?: unknown; chosen?: unknown; reason?: unknown };
-      return verdict.ask === false && typeof verdict.chosen === 'string' && typeof verdict.reason === 'string'
-        ? { chosen: verdict.chosen, reason: verdict.reason } : undefined;
-    })();
+  const check = async (id: string, call: string, question: string, options: string[], file: string | undefined, signal: AbortSignal) => {
+    const result = await pi.exec('node', [cli, 'ask', 'check', '--agent', 'pi', '--native-id', id, '--call', call, '--question=' + question,
+      '--options', JSON.stringify(options), ...(file ? ['--file', file] : [])], { cwd: root, timeout: 20000, signal });
+    if (result.code !== 0 || result.killed) throw new Error('Unconfirmed mypi question check');
+    const verdict = JSON.parse(result.stdout) as { ask?: unknown; chosen?: unknown; reason?: unknown; error?: unknown } | null;
+    if (verdict?.ask === true && verdict.error === undefined && verdict.chosen === undefined && verdict.reason === undefined) return undefined;
+    if (verdict?.ask !== false || verdict.error !== undefined || typeof verdict.chosen !== 'string'
+      || verdict.chosen !== options[0] || typeof verdict.reason !== 'string' || !verdict.reason.trim()) {
+      throw new Error('Unconfirmed mypi question check');
+    }
+    return { chosen: verdict.chosen, reason: verdict.reason };
+  };
+  registerAsk(pi, {
+    tool: rpiv,
+    conflict,
+    bind(ctx) {
+      const bound = askSession;
+      if (bound === undefined || ctx.sessionManager?.getSessionId?.() !== bound.id) return undefined;
+      const isCurrent = () => askSession === bound && ctx.sessionManager?.getSessionId?.() === bound.id;
+      return {
+        signal: bound.signal, isCurrent,
+        check: (call, params, file, signal) => check(bound.id, call, params.question, params.options, file, signal),
+        async onAnswer(call, { question, options }, answer, signal) {
+          signal.throwIfAborted();
+          if (!isCurrent()) throw new Error('Stale mypi question');
+          const chosen = 'multiSelect' in answer || answer.notes !== undefined ? { chosenParts: answer } : { chosen: answer.answer };
+          const result = await pi.exec('node', [cli, 'journal', 'add', '--kind', 'decision', '--data', JSON.stringify({ by: 'engineer', question, options,
+            ...chosen, session: bound.id, call }), '-s', scopeReference(bound.key)], { cwd: root, timeout: 5000, signal });
+          if (result.code !== 0 || result.killed) throw new Error('Unconfirmed mypi decision');
+          const saved: unknown = JSON.parse(result.stdout)?.saved;
+          if (typeof saved !== 'string' || !/^[1-9]\d*$/.test(saved)) throw new Error('Unconfirmed mypi decision');
+        },
+      };
+    },
   });
 }

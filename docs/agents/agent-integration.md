@@ -37,34 +37,9 @@ Read when: starting, configuring or diagnosing Claude Code or Pi in this checkou
   --message), the /inbox command, which runs the inbox skill as /skill:inbox, the
   /flow command, which runs the Pi-only flow skill as /skill:flow, the /epic
   command, which runs the Pi-only epic skill as /skill:epic, and the /grill command,
-  which runs the shared grill skill as /skill:grill. It registers the tool
-  `mypi_ask` (direct, run sequentially): `question` and 2–4 `options`, the recommended
-  one first; in the TUI it shows its own full-terminal screen (an overlay): the question
-  keeps its line breaks and paragraphs, wraps by words to the screen width and scrolls
-  with ←/→ and PgUp/PgDn when it does not fit; the options and the hint stay visible at
-  the bottom, the first option marked «(рекомендую)», then «Не понимаю вопрос — поясни»,
-  and «Своё слово» last, which opens a text input; outside the TUI it shows a select with
-  the same options; it returns `{"answer","custom"}`, `{"answer":null,"explain":true}` for
-  «Не понимаю вопрос — поясни» (the agent asks the same decision again in plain words with
-  the same options), `{"answer":null,"cancelled":true}` when Escape closes the select or
-  the input (or the input is empty), and an error result without asking when the session has no
-  interactive UI. While a question is open (the select or overlay and the «Своё слово»
-  input) the tool emits `herdr:blocked` `{active:true,label:"mypi_ask"}` on the Pi
-  extension event bus (`pi.events`) and `{active:false}` when the question ends, however
-  it ends; Herdr's Pi extension shows the tab as blocked meanwhile. Without a UI nothing
-  is emitted. After an answer (an option or «Своё слово»), in a session with a key, the
-  extension runs `mypi journal add --kind decision --data <{by: engineer, question,
-  options, chosen, session}> -s <the key's scope>` and ignores its failure; «Не понимаю
-  вопрос — поясни» and a cancel record nothing. Before showing a question, in a session
-  with a key, the tool runs `mypi ask check --agent pi --native-id <id> --call <tool call
-  id> --question … --options <JSON> [--file <session>]` (20 s); on `{"ask":false,…}` it
-  returns `{"answer","custom":false,"decidedBy":"question-check","reason"}` without the
-  overlay, `herdr:blocked` or `journal add` (the CLI journaled it); a failure asks as
-  usual. The call stays, but unless the project sets `questionCheckThreshold` below 1
-  the check answers `{"ask":true}` at once and Jev is not called. The call right after
-  «Не понимаю вопрос — поясни» skips the check, so the re-ask is always shown. On interactive input that starts with `/`
-  or equals «принято» the delivering `session prompt` call gets `--command <text>`, which
-  journals a `command`.
+  which runs the shared grill skill as /skill:grill. On interactive input that starts
+  with `/` or equals «принято» the delivering `session prompt` call gets
+  `--command <text>`, which journals a `command`.
   On `agent_before_settle`, when the session has a file and a registered key and the
   turn has not been continued for it yet, the extension runs
   `mypi turn check --agent pi --file <that file> --key <key> --since <leaf entry id>`
@@ -90,9 +65,7 @@ Read when: starting, configuring or diagnosing Claude Code or Pi in this checkou
   (`--name <key>` from /open); user messages that start with a mypi frame are stored
   with origin `frame` and hidden from archive search.
   A same-name server in a Pi `mcp.json` overrides the registration, including
-  `enabled: false`; `pi -ne` starts without extensions. Shell `pi mcp list` does
-  not load extension servers. After updating/rebuilding, reload or restart Pi.
-  Inspect diagnostics before claiming an integration works.
+  `enabled: false`. Shell `pi mcp list` does not load extension servers.
 - Pi pipeline resources: the tracked `.pi/settings.json` sets pi-subagents'
   `defaultExtensions: []` (children start without ambient extensions, mypi
   included) and `agentScanDirs` to `integrations/pi-flow` and `home/pi-flow`,
@@ -123,6 +96,70 @@ Read when: starting, configuring or diagnosing Claude Code or Pi in this checkou
   `subagent({ workflow: "integrations/pi-flow/standard.js", args })`; check it
   without launching children with `subagent({ action: "validate", workflow: … })`,
   not with bare `node --check`, which rejects the top-level `await` and `return`.
+
+### Questions in Pi
+
+`mypi_ask` is mypi's only model-visible question tool. It opens the stock RPIV Ask
+User Question panel in the TUI or uses Pi's dialog protocol in RPC. It runs one
+question at a time (`question`, 2–4 `options`, optionally `header` and `descriptions` with
+one description per option). The first option is marked «(рекомендую)» for display
+only. With two or three single-choice options, select «Не понимаю вопрос — поясни»;
+with four options or a set, type that exact phrase as the custom answer, with no
+selections or note. The lead re-asks the same options in plain words. In the TUI,
+Esc cancels the whole question from either the list or the custom field. To return
+to the list without losing a draft, use ↑ on the first line or ↓ on the last line.
+
+A single answer returns `answer` and `custom`; optional `notes` are separate. With
+`multiSelect:true` for compatible choices it also returns `multiSelect:true` and
+`selected` (only the checked original options), with custom `answer` or null. A
+set needs at least one checked option to count as an answer. An approval uses
+`requireHuman:true` and needs the explicit single-option choice in the same session;
+see [Approval semantics](../PIPELINE.md#approval-semantics). Explain, cancellation,
+interruption and errors (including `no-ui` without an interactive or RPC dialog)
+provide no decision. A real wait emits one `herdr:blocked` start/end pair even on
+cancellation or error; no UI or automatic decision emits none.
+
+Before a regular single-choice question, the tool runs `mypi ask check` with the
+original question and options, the native session id, the transcript path if
+available, and `--call mypi_ask:<tool-call-id>` (20 s). No Jev call at threshold 1.
+If Jev is unavailable, a valid `ask:true` verdict still shows the question. Sets,
+human-required questions and the same-session re-ask after `explain:true` skip the
+check. Only a confirmed journal write returns an automatic result with
+`decidedBy:"question-check"`, `reason` and the unadorned recommendation, without
+showing a panel or marking a wait. A confirmed engineer answer is written in the
+session's scope, once per session and call (see [M1-CLI](../M1-CLI.md#tasks-and-journal)).
+An unconfirmed write or missing or invalid CLI acknowledgement returns
+`journal-failed`, not an answer or another panel. Stop and inspect the journal
+before proceeding; do not retry blindly or approve.
+
+### Install, diagnose or roll back the Pi question integration
+
+- The validated host is Pi 1.12.0 (provides Pi TUI 1.12.0 and TypeBox 1.3.27),
+  with Node 24 and pnpm 12.6.0. The engine locks `@juicesharp/rpiv-ask-user-question`,
+  `@juicesharp/rpiv-i18n` and `@juicesharp/rpiv-config` to 2.16.0. From the engine
+  checkout run `mise exec -- pnpm install --frozen-lockfile` then
+  `mise exec -- pnpm build`. Start a new Pi process from the checkout; for a clean
+  test use the [disposable stand](../MANUAL-ACCEPTANCE.md). Do not separately
+  register `ask_user_question`, install the RPIV bundle or add a second Pi host.
+- Start with `LANG=ru_RU.UTF-8 mise exec -- pi` for Russian RPIV text in a clean
+  profile. A saved RPIV locale takes precedence over `LANG` (or `LC_ALL` when
+  `LANG` does not select a language). No separate i18n extension is needed.
+- `rpiv-unavailable` includes the package loader's error: check the engine build,
+  locked dependency tree and host version. `rpiv-conflict` means another extension
+  registered `ask_user_question`: disable that separate registration and reload or
+  restart. There is no fallback question tool or default answer, and other mypi
+  commands remain available. `pi -ne` disables discovered, configured and built-in
+  extensions (do not pass `-e`); this also disables `mypi_ask`, the mypi extension
+  commands, project MCP registration, warmup, and session and turn hooks in Pi.
+- To review an upgrade, update the three RPIV pins together in the engine package,
+  workspace rules and lockfile as applicable. Verify a frozen install, build and
+  tests, then check the new pin on the isolated Pi/Herdr stand before deploying.
+  Restart Pi after changing dependencies. To roll back, stop the candidate Pi,
+  return to the previous known-good engine revision in the authorized checkout,
+  install *its* dependencies with `mise exec -- pnpm install --frozen-lockfile`,
+  rebuild with `mise exec -- pnpm build`, and restart using that checkout. Keep
+  existing history; verify that the previous version reads the journal. Neither
+  disabling extensions nor rolling back authorizes a data reset.
 
 ## Claude Code
 
