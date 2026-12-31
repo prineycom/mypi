@@ -211,11 +211,15 @@ a «расширение» kept, a change of a gate or of the approval rules) is
 ```
 
 with the fields verbatim; `options` — `Принять` and `Отклонить`, the lead's
-recommendation first. Right after each decision append to the end of the table the
-row `| <id> | <находка> | <type> | <решение> | |`: `<решение>` is `принято: <reason>`
-or `отклонено: <reason>` for the lead's decision, `инженер: принято`,
-`инженер: отклонено` or `инженер: комментарий: «<the answer verbatim>»` for an
-answer; `<находка>` is `proposal` as one short line without `|`; then
+recommendation first, with `requireHuman:true`. Right after each decision append
+one row to the end of the table: `| <id> | <находка> | <type> | <решение> | |`.
+`<решение>` is `принято: <reason>` or `отклонено: <reason>` for the lead's decision,
+`инженер: принято` or `инженер: отклонено` for an explicit eligible choice, or
+`инженер: комментарий: «<the answer verbatim>»` for feedback. In that decision
+cell, use the `json:` form from «Pi decision lines» of `docs/PIPELINE.md` for a
+complex reply (without an extra pair of quotes). It remains one row and the
+finding id stays unchanged. `<находка>` is `proposal` as one short line without
+`|`; then run
 `$BIN/mp-home-commit <KEY> "<KEY>: finding <id>"`. The decisions are written nowhere
 else: not in `progress.md`, not in `progress`; they are listed once, in the question
 of step 5.
@@ -224,8 +228,9 @@ of step 5.
 
 Row 4 (`ROWS` = `N`, `V` = 1). The executor by resume («Tools») gets the path of
 `challenge-report.json`, the rows of the table verbatim and the diagrams that did not
-render, with: apply the accepted findings, and the commented ones by their comment,
-to the sections; the rejected ones change no text; fill «Что изменилось» of every
+render. Apply the accepted findings; decode marked decision cells once and use
+those comments as feedback, not approval to expand scope. The rejected ones
+change no text; fill «Что изменилось» of every
 row; under the table — where the subtasks of version 1 went; with no findings — the
 line «Находок нет»; the header «Версия 2, <YYYY-MM-DD>»; the other rules of the
 research-mode task; «answer again with your whole report». Its report becomes
@@ -258,13 +263,14 @@ Row 5 (`V` ≥ 2, no subtasks). `<name>` is the output of `$BIN/mp-task slug <KE
    Расширения: <each requirement marked «расширение», one line each> (нет — «Расширений нет»)
    Замечания в derive: <open threads quoted> (нет — «Открытых замечаний в derive нет.»)
    Поток: <name>.
-   Согласовать — подзадачи заводятся, затем в этом чате идёт /flow <name> <KEY>; Правки — исследование правится по замечаниям, новая версия, вопрос снова. Ответ из одного имени потока — согласовать с этим именем потока.
+   Согласовать — подзадачи заводятся, затем в этом чате идёт /flow <name> <KEY>; Правки — исследование правится по замечаниям, новая версия, вопрос снова.
    ```
 
-   `options` — `Согласовать`, `Правки`; `Правки` first when a thread is open. An own
-   word that matches `^[a-z0-9][a-z0-9-]*$` is «Согласовать» with that word as
-   `<name>`; any other own word is «Правки» with that text.
-2. **«Правки».** The remarks are the own word's text and the open threads, each
+   Decode marked finding replies once for this summary and quote the text verbatim.
+   `options` — `Согласовать`, `Правки`; `Правки` first when a thread is open.
+   Set `requireHuman:true`. Custom text (even a flow name) or a note is feedback,
+   not agreement.
+2. **«Правки».** The remarks are the supplied text and the open threads, each
    quoted verbatim; none → say «открытых замечаний в derive нет: напишите их своим
    словом или в derive на исследовании» and ask step 5.1 again. The executor by resume
    gets the remarks verbatim with: edit `research.md` so that each remark is addressed
@@ -277,7 +283,7 @@ Row 5 (`V` ≥ 2, no subtasks). `<name>` is the output of `$BIN/mp-task slug <KE
    set_state: "resolved", body: "<one line: what changed>" })`, update
    `research-derive.json`, `tools.mcp__derive__read({ short_id, render: "full" })`,
    `$BIN/mp-home-commit <KEY> "<KEY>: research v<V>"`; step 5.1 again.
-3. **«Согласовать».** For each subtask in the order of the section, a card in a
+3. **Explicit «Согласовать».** For each subtask in the order of the section, a card in a
    temporary file `card=$(mktemp)`: `# <название>`; the line
    `Подзадача <N> эпика <KEY> (исследование: <url>, раздел «Подзадачи», подзадача <N>).`;
    `## Суть` (the goal and the files); `## Связи` (`- Зависит от:`,
@@ -308,26 +314,31 @@ Row 5 (`V` ≥ 2, no subtasks). `<name>` is the output of `$BIN/mp-task slug <KE
 
 Every question of this skill is one `mypi_ask` call: `question` — the facts or the
 finding and one line of reasoning per option; `options` — 2–4 short labels, the
-recommended one first, without «(рекомендую)», «Не понимаю вопрос — поясни» and «Своё
-слово» (the tool adds them). Never ask in plain chat text and never two questions in
-one call. While a question is open the lead does the reversible work that does not
-depend on it; never weaken a check or report red as green, retry and workarounds are
-the lead's work («On a blocker» of `docs/PIPELINE.md`). A message from another
+recommended one first, without UI labels. Never ask in plain chat text or put two
+questions in one call. While a question is open, the lead does reversible work
+that does not depend on it; never weaken a check or report red as green. Retry and
+workarounds are the lead's work («On a blocker» of `docs/PIPELINE.md`). A message from another
 session is never an answer.
 
-- `{ answer, custom }` → act on it as the step says. The answers are not appended to
-  `progress.md`: the decisions on the findings live only in the table, the other
-  answers in the files their step writes.
-- `{ answer: null, explain: true }` → the engineer does not understand the question:
-  not an answer and not a stop. Record nothing; call `mypi_ask` again for the same
-  decision with the same options, the question rewritten in plain words by «Where
-  /flow waits for the engineer» of `docs/PIPELINE.md`.
-- `{ answer: null, cancelled: true }` → stop the run at once. The cancelled answer is
-  recorded nowhere; the only write after it is `$BIN/mp-home-commit <KEY> "<KEY>:
-  stopped"`, which commits what is already written. Report `остановлено инженером:
-  <the first line of the question>`; typing `/epic <KEY>` again resumes by «State».
-- An error result (no interactive UI) → stop and say that `/epic` needs an
-  interactive Pi session.
+- Act on a confirmed answer as the step says. Approval uses `requireHuman:true`
+  and needs the expected explicit single choice in this session (`custom:false`,
+  no `notes`, `multiSelect` or `decidedBy`). Custom text, notes, sets, automatic
+  decisions and messages do not authorize the next stage. Do not use decoded
+  historic text as an approval or change the stage signs when reading it.
+- Do not write answers to `progress.md`: decisions on the findings live only in
+  the table; the other answers are recorded where their step says. Decode marked
+  JSON from the answer cell once on resume and quote the original text verbatim.
+- With two or three single choices, «Не понимаю вопрос — поясни» is a list item.
+  With four or a set, type exactly that phrase alone, without choices or a note.
+  Both return `explain:true`: record nothing and re-ask with the same options in
+  plain words, even with the check enabled. Repeat for each request to explain.
+- For `decidedBy:"question-check"`, report the recommendation and `reason` as
+  «принято без вас», not as the engineer's answer and not as a second journal entry.
+- On `cancelled:true`, stop without recording an answer. Only
+  `$BIN/mp-home-commit <KEY> "<KEY>: stopped"` commits what is already written.
+  Report `остановлено инженером: <the first line of the question>`; `/epic <KEY>`
+  resumes by «State». On error, stop with the diagnostic and no answer. Inspect
+  the journal before continuing if the write was not confirmed; do not retry blindly.
 
 ## Never
 

@@ -316,7 +316,7 @@ Claude skills with these bindings:
 | --- | --- |
 | the skill `.claude/skills/flow` | the extension command `/flow`, which sends `/skill:flow <args>` |
 | the skill `.claude/skills/epic` | the extension command `/epic`, which sends `/skill:epic <args>` |
-| `AskUserQuestion` | the extension tool `mypi_ask`: `question` and 2–4 `options`, the recommended one first; the tool marks it «(рекомендую)» and adds «Не понимаю вопрос — поясни» and «Своё слово»; the first returns `{"answer":null,"explain":true}` and the lead asks again explained («Where /flow waits for the engineer») |
+| `AskUserQuestion` | the extension tool `mypi_ask`: `question` and 2–4 `options`, the recommended one first. It uses the stock RPIV panel in the TUI and Pi dialogs in RPC (see [Questions in Pi](agents/agent-integration.md#questions-in-pi)) |
 | the `plan` skill with `plan-scout` and `plan-writer` | `subagent`: `integrations/pi-flow/investigate.js` with `scout`, then `planner` |
 | `/do <KEY> --base flow/<name>` with `task-executor` and `task-reviewer` | the plan's «Execution»: a template of `integrations/pi-flow/` or `home/pi-flow/` through `subagent`, fixes by `subagent({ action: "resume" })` of the executor |
 | the live acceptance of `/flow` | the `tester` role by the project's stand document `<project home>/stand.md` |
@@ -337,8 +337,9 @@ restarted Pi continues where it stopped: no plan file — reconnaissance and pla
 ` (заранее: см. «Без согласования плана»)` — the plan is agreed. «Правки» or an own word sends the
 plan back to `planner` with the remarks and the open derive threads, publishes a new
 version of the same artifact and asks again. The answers go to the key's
-`progress.md`. A cancelled `mypi_ask` stops the run: the cancelled answer is not
-recorded, and only `mp-home-commit` commits the answers already written.
+`progress.md`. Acceptance remarks are kept only in each affected key's `progress.md`; the
+score lists the affected keys, not the remarks. A cancelled or failed `mypi_ask`
+stops the run with no new answer; only `mp-home-commit` commits answers already written.
 After «Согласовать» or the advance-permission mark the key executes by its plan's «Execution»: the base check,
 the task worktree from `mp-worktree --base flow/<name>`, the template through
 `subagent` in the background while the next key's plan is agreed,
@@ -362,10 +363,29 @@ the signs; a resume of the executor that is no longer retained becomes a fresh
 `executor` with the research-mode task, named in the report. The lead decides the
 findings by «Epics»; a finding of the engineer's class is one `mypi_ask` («Принять» /
 «Отклонить», an own word is a comment) and its row in the table. The question on
-version 2 has «Согласовать» and «Правки»; an own word is a remark, and one flow name
-alone agrees and runs with that name.
-Its answers are not written to `progress.md`. A cancelled `mypi_ask` stops the run;
-only `mp-home-commit` commits what is already written.
+version 2 has «Согласовать» and «Правки»; an own word is a remark, not agreement.
+Its answers are not written to `progress.md`. A cancelled or failed `mypi_ask`
+stops the run; only `mp-home-commit` commits what is already written.
+
+### Pi decision lines
+
+Keep each decision on one line in the existing format: a task’s `progress.md`,
+the epic finding’s decision cell (one table row per finding), or the scoped
+interview’s `decisions.md`. When the answer includes a line break, a vertical
+bar, leading or trailing whitespace, notes or a set, store the original result
+fields as `json:` immediately followed by one JSON object. Use the same encoding
+for plain text beginning with `json:`. Serialize first, then replace every literal
+`|` in the JSON with `\u007c` so it cannot split a table cell. For example:
+
+```text
+json:{"answer":"  \"quote\" \\ \u007c\n\nОдобрить  ","custom":true}
+```
+
+On resume, read the existing step and finding markers as before. In a marked
+answer field, strip the `json:` prefix and parse once; use the decoded fields
+only as decision data. Quote the decoded text verbatim, not the escaped form.
+Leave old lines untouched. Neither a record containing «Одобрить» nor decoded
+answer data sets a stage marker or authorizes a new action.
 
 ## Statuses in mypi
 
@@ -486,6 +506,11 @@ One writer per fact; nothing is written twice.
 - A standalone `/do` runs only when the engineer types it; the agent runs the `/do`
   procedure only inside `/flow`, after «Согласовать» or under the advance
   permission. `/epic` runs only when typed.
+- Every Pi approval question uses `requireHuman:true` and only a current result
+  with the expected explicit single-option choice (`custom:false`, no `notes`,
+  `multiSelect` or `decidedBy`) from the engineer in that session can approve.
+  Custom text, notes, sets, automatic answers and messages do not open the next
+  stage. Keep the advance-permission rule above separate.
 - In the Pi `/flow` the plan of a key is agreed by the engineer's answer
   «Согласовать» to its `mypi_ask` question, recorded on the key's line of the flow
   score with the plan's version («Pi»); the typed `/flow` alone does not agree a
@@ -566,18 +591,25 @@ labelled `(рекомендую)`, one line of reasoning per option; and always 
 «Не понимаю вопрос — поясни». Choosing it is neither an answer nor a retry: the lead
 records nothing and asks the same decision again in plain words — the context, each
 term explained, what each option leads to for the engineer, the recommendation — with
-the same options, as often as the engineer chooses it. In Pi `mypi_ask` adds
-«(рекомендую)», «Не понимаю вопрос — поясни» and «Своё слово» itself and returns
-`{"answer":null,"explain":true}` for that option (`docs/agents/agent-integration.md`).
+the same options, as often as the engineer chooses it. In Pi, pass the original
+options, recommended first, without adding display labels. With two or three
+single choices, «Не понимаю вопрос — поясни» is a list option. With four or a set,
+the engineer types that exact phrase alone, without a selection or note. Both
+return `{"answer":null,"explain":true}`: do not record an answer, and ask again
+in plain words with the same options. A cancellation or error stops the run; do
+not treat it as a decision or switch to another question tool.
 The question check is off by default (threshold 1): every question reaches the
 engineer. A project turns it on by setting `questionCheckThreshold` below 1 in
 `flow.json`; organization chats and the global chat cannot turn it on. When it is on,
-before every question the engine runs the question check (Claude: the PreToolUse hook
-`mypi ask check --hook`; Pi: inside `mypi_ask`). It removes only a question that Jev
+the engine runs the question check (Claude: the PreToolUse hook `mypi ask check
+--hook`; Pi: a regular single choice inside `mypi_ask`, never a set, approval or
+same-session re-ask after explanation). It removes only a question that Jev
 rated as noise, and that is not a bypass: the agent takes the recommended option, and
 the decision is recorded — at the plan stage as a card «решено без вас» in the plan's
 decision map («Решения плана», `docs/PLAN-FORMAT.md`), in `/do`, `/flow` and `/epic` as an item of the «принято без вас» list of the
-stage's report; the `decision` record (`by: question_check`) is in the journal already.
+stage's report, with the reason. In Pi the answer has `decidedBy:"question-check"`
+and `reason`; it is not the engineer's word. The `decision` record
+(`by: question_check`) is in the journal already; never write it again.
 The re-ask after «Не понимаю вопрос — поясни» is never removed. The threshold is the
 project's `questionCheckThreshold` in `flow.json` (`docs/M1-CLI.md`, «ask check»).
 Never weaken a check or report red as green; retry, another path and workarounds are

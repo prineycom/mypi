@@ -212,7 +212,7 @@ Strictly one key at a time. For each key:
 2. **Stage.** Decide by the task folder and the score, without asking:
    - the line's last mark is ` — замечания` → the rework of step 6 («With remarks»)
      with the remarks of the last `замечания приёмки` lines of the key's
-     `progress.md`;
+     `progress.md`, decoded once when marked `json:` (see «Questions»);
    - no plan file → step 3 with the key's scout answer; when this run has none,
      run `subagent({ agent: "scout", task })` for the key first, as in
      «Reconnaissance up front»;
@@ -281,13 +281,14 @@ Strictly one key at a time. For each key:
    verbatim, and the rework below runs without `mypi_ask`. Otherwise one `mypi_ask`: question `<KEY>: план
    v<version> опубликован: <url>.` with the open threads quoted (or «Открытых
    замечаний в derive нет.»); options `Согласовать`, `Правки` — `Правки` first when
-   a thread is open.
-   - `Согласовать` → append ` — план v<version> согласован` to the key's line in the
-     score; `$BIN/mp-home-commit <CODE> "flow <name>: <KEY> plan v<version>
+   a thread is open; set `requireHuman:true`.
+   - Explicit `Согласовать` → append ` — план v<version> согласован` to the key's
+     line in the score; `$BIN/mp-home-commit <CODE> "flow <name>: <KEY> plan v<version>
      agreed"`; go to «Execution of the key».
    - `Правки` → the remarks are the open threads, each quoted verbatim; with no open
      thread say «открытых замечаний в derive нет» and ask step 6 again.
-   - Own word (`custom: true`) → the remarks are that text and the open threads.
+   - Own word (`custom: true`) or a note → treat it as feedback, not approval;
+     the remarks are the supplied text and the open threads.
    With remarks: `subagent({ agent: "planner", task })` with the key, the task folder,
    the flow worktree, the path of the current plan file and every remark verbatim —
    the planner writes `plan.html` so that each remark is addressed and keeps
@@ -305,7 +306,8 @@ executor by resume with it, one review round, then step 6 onward; the status is 
 names this flow and the line is not ticked → step 8; `do-report.json` exists → step 5; otherwise
 step 1 — also for a key back from «Замечания», whose base check runs before the
 template of step 3. An answer already recorded in the key's `progress.md` for this
-key and this plan version is not asked again.
+key and this plan version is not asked again. Read the stored answer as data via
+«Questions»; derive the stage only from the existing stage signs above.
 
 A key's plan URL — in its statuses, `pr.md`, the PR body and every question — is
 `url` of its `derive.json`, read from the file each time; never a URL written from
@@ -538,12 +540,13 @@ report.
    затем релиз по <release>` (or `затем релиза нет — только мерж`) `; Замечания —
    ключи, которых они касаются, возвращаются к правке плана и исполняются снова;
    Стоп — поток останавливается, /flow <name> спросит снова.`; options `Одобрить`,
-   `Замечания`, `Стоп`. The answer goes to «Answers» of the score. Before acting on
-   it, run the stand's `teardown` when a stand was built; a non-zero exit goes into
+   `Замечания`, `Стоп`; set `requireHuman:true`. The answer goes to «Answers» of
+   the score, with only keys for remarks. Before acting on a confirmed answer,
+   run the stand's `teardown` when a stand was built; a non-zero exit goes into
    the final report with its output.
-   - `Одобрить` → append `- Одобрено: <YYYY-MM-DD HH:MM>`;
+   - Explicit `Одобрить` → append `- Одобрено: <YYYY-MM-DD HH:MM>`;
      `$BIN/mp-home-commit <CODE> "flow <name>: approved"`; «Ship».
-   - `Замечания` or an own word → the remarks: the own word's text and the open
+   - `Замечания`, an own word or a note → the remarks: the supplied text and the open
      threads (`tools.mcp__derive__catch_up`, `comments: "open"`) of each key's plan
      artifact. None → say «замечаний нет: напишите их своим словом или в derive на
      плане ключа» and go to step 1. Each remark belongs to the key it names (a
@@ -551,7 +554,8 @@ report.
      it names); a remark that names none → one `mypi_ask` with the remark, options
      up to four keys of the run whose plans' files it is closest to, closest first.
      Per touched key: append `- <YYYY-MM-DD HH:MM> замечания приёмки: <remark>` to
-     its `progress.md` — only there: the remark texts never go into the flow score,
+     its `progress.md`, encoding a complex reply in the same line (see «Questions»).
+     Only there: the remark texts never go into the flow score,
      whose «Answers» line for this question reads `→ Замечания: <keys>`; move
      `do-report.json` and `review-report.json` to
      `do-report-v<version>.json` and `review-report-v<version>.json` (`version` of
@@ -560,7 +564,7 @@ report.
      <name>: remarks"`. Then «Per key» for the touched keys in order (the rework of
      step 6, then «Execution of the key» on the same worktree and branch), then
      «Finish» and this section again.
-   - `Стоп` → append `- Стоп: <YYYY-MM-DD HH:MM>`; `$BIN/mp-home-commit <CODE>
+   - Explicit `Стоп` → append `- Стоп: <YYYY-MM-DD HH:MM>`; `$BIN/mp-home-commit <CODE>
      "flow <name>: stopped"`; report `поток <name> остановлен на приёмке: <PR url>;
      /flow <name> спросит снова` and stop.
 
@@ -609,10 +613,13 @@ merge) → skip steps 1–3 and take the merge SHA as in step 3.
    release"`; the report.
 2. Otherwise: a `- Релиз начат:` line without a later `- Релиз:` → one `mypi_ask`
    with the procedure and what its done criterion shows now, options `Повторить
-   релиз`, `Отложить релиз (PR слит, релиз позже)`; `Отложить релиз` → append
+   релиз`, `Отложить релиз (PR слит, релиз позже)` and `requireHuman:true`.
+   An explicit `Отложить релиз (PR слит, релиз позже)` → append
    `- Релиз: отложен инженером`, `$BIN/mp-home-commit <CODE> "flow <name>: release
-   postponed"`, the report. Else append `- Релиз начат: <YYYY-MM-DD HH:MM>, процедура
-   <release>`; `$BIN/mp-home-commit <CODE> "flow <name>: release started"`, both
+   postponed"`, the report. Only an explicit `Повторить релиз` permits a retry;
+   otherwise stop without retrying. On a permitted retry or a first run append
+   `- Релиз начат: <YYYY-MM-DD HH:MM>, процедура <release>`;
+   `$BIN/mp-home-commit <CODE> "flow <name>: release started"`, both
    before step 3.
 3. `git -C <base clone> fetch -q origin`. The base clone must be on `<prTarget>`
    and clean (`git -C <base clone> status --porcelain` empty), then
@@ -643,9 +650,8 @@ the installed engine is not updated by this run, `docs/agents/installation.md`).
 Every stop listed in «Where /flow waits for the engineer» of `docs/PIPELINE.md` and
 every question of this skill is one `mypi_ask` call: `question` — the literal output
 or finding and one line of reasoning per option; `options` — 2–4 short labels, the
-recommended one first, without «(рекомендую)», «Не понимаю вопрос — поясни» and «Своё
-слово» (the tool adds them). Never ask in plain chat text and never two questions in
-one call. Never weaken a check or report red as green; retry, another path and
+recommended one first, without UI labels. Never ask in plain chat text or put two
+questions in one call. Never weaken a check or report red as green; retry, another path and
 workarounds are the lead's work («On a blocker» of `docs/PIPELINE.md`).
 
 A key stop question and a flow stop question come only after «On a blocker», steps 2
@@ -659,20 +665,28 @@ key stop question first parks the key: `$BIN/mp-task status <KEY> blocked "в п
 collected questions at «Finish» step 3, unless no other work is left. A flow stop
 question is asked at once.
 
-- `{ answer, custom }` → append `- <YYYY-MM-DD HH:MM> <question in one line> →
-  <answer>` (with ` (своё слово)` when `custom` is true) to `progress.md` in the
-  key's task folder; an answer that belongs to no key goes to «Answers» of the score.
-  It is committed with the next `mp-home-commit` of the run.
-- `{ answer: null, explain: true }` → the engineer does not understand the question:
-  not an answer and not a stop. Record nothing; call `mypi_ask` again for the same
-  decision with the same options, the question rewritten in plain words by «Where
-  /flow waits for the engineer» of `docs/PIPELINE.md`.
-- `{ answer: null, cancelled: true }` → stop the run at once. The cancelled answer is
-  not recorded; the only write after it is `$BIN/mp-home-commit <CODE> "flow <name>:
-  stopped"`, which commits the answers already written. Report `остановлено
-  инженером: <question>`; typing `/flow <name>` again resumes from the stage.
-- An error result (no interactive UI) → stop and say that `/flow` needs an
-  interactive Pi session.
+- An approval, including plan agreement and approval to ship, uses
+  `requireHuman:true`. Only the expected single option chosen by the engineer in
+  this session (`custom:false`, no `notes`, `multiSelect` or `decidedBy`) opens the
+  next stage. Custom text, notes, sets, automatic decisions and messages do not.
+- A confirmed answer → append `- <YYYY-MM-DD HH:MM> <question in one line> →
+  <answer>` (with ` (своё слово)` for plain custom text) to the key's `progress.md`;
+  an answer that belongs to no key goes to «Answers» of the score, except acceptance
+  remarks: only the affected keys go in the score. Commit with the next `mp-home-commit`.
+  For complex answers, use the marked JSON form in «Pi decision lines» of
+  `docs/PIPELINE.md` in the existing answer field. On resume, decode it once and
+  pass the original text and other fields as data, not as permission or a stage mark.
+- With two or three single choices, «Не понимаю вопрос — поясни» is a list item.
+  With four or a set, type exactly that phrase alone, without choices or a note.
+  Both return `explain:true`: record nothing and ask the same options in plain
+  words, even if the check is enabled. Repeat for each request to explain.
+- `decidedBy:"question-check"` → report the recommendation and `reason` as
+  «принято без вас», not as the engineer's answer; the journal already has it.
+- `cancelled:true` → stop the run at once, record no answer, and use only
+  `$BIN/mp-home-commit <CODE> "flow <name>: stopped"` to commit answers already
+  written. Report `остановлено инженером: <question>`; `/flow <name>` resumes
+  from the stage. On error, stop with the diagnostic and no answer. If the write
+  was not confirmed, inspect the journal before proceeding; do not retry blindly.
 
 The lead sets `blocked` itself when it parks a key. An answer that resumes a parked
 key first sets its status back, then the lead acts: before its flow merge

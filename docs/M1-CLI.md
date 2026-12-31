@@ -124,7 +124,7 @@ other option; it drops the label «Не понимаю вопрос — пояс
 « (рекомендую)», so a question is checked, sent to Jev and journaled with the agent's
 own options and the first of them is the one taken. Without `--hook` it checks one
 question for Pi's `mypi_ask`: `--question`, `--options` as a JSON array taken as given,
-`--call` the tool call id, `--file` the Pi session file; the session is `--agent` with
+`--call` the decision key (`mypi_ask:<tool-call-id>` for `mypi_ask`), `--file` the Pi session file; the session is `--agent` with
 `--native-id`, else `CLAUDE_CODE_SESSION_ID` or `PI_SESSION_ID`. The order: a session
 without a key asks; `t` is the `questionCheckThreshold` of the key's project (`1`, the
 default, for a project without the field and without a project); `t = 1` asks at once,
@@ -219,6 +219,15 @@ field become `[redacted]`, and the entry's text is built from the data. It print
 `{"saved":"<id>"}`. A positional text together with `--kind` is refused. `journal read
 --type <kind>` filters in SQL; with `--limit` it reads newest first and stops at the
 limit.
+
+`mypi_ask` records a confirmed engineer decision in the registered session's scope,
+using the native `session` id and the same `call` key as `ask check`. A second
+marked engineer record for that pair is refused even after reopening the database.
+`chosen` remains a string: plain answers are text (even if they look like JSON),
+while sets or answers with notes use JSON with named answer fields. In the latter
+case only, the tool sends an internal `chosenParts` object instead of `chosen`;
+strings inside it are redacted before encoding. The marker is not stored. A lost
+acknowledgement is not permission to repeat the write: read the journal first.
 
 ## Moving task folders
 
