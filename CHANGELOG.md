@@ -6,6 +6,15 @@ match the GitHub releases.
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-31
+
+Upgrading from v0.15.1: install the locked dependencies and rebuild on the server and clients. Restart `mypi serve` and Pi. No database migration or separate RPIV installation is needed.
+
+### Changed
+
+- Pi now opens the standard RPIV Ask User Question panel through `mypi_ask` (MP-223, #114). It supports multiline answers, notes and multiple selections. Esc cancels the whole question, including a draft. To return to the list without losing the draft, press ↑ on the first line or ↓ on the last.
+- Approvals require an explicit single choice by the engineer. Typed text, notes and automatic answers do not grant approval. If mypi cannot confirm a journal write, it stops instead of accepting the answer or retrying the write.
+
 ## [0.15.1] - 2026-12-29
 
 Upgrading from v0.15.0: run `git pull --ff-only`, install the locked dependencies and rebuild. Update the server and all devices together, restart `mypi serve` and reload or restart Pi. No migrations are needed.
