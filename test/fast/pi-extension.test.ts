@@ -322,6 +322,33 @@ test('RPIV RPC: exact returned list rows, typed input, cancel and explanation', 
   assert.deepEqual(await run([r => r[1], notes, own, submit], [' заметка ', '  текст\n  '], { multiSelect: true }),
     { multiSelect: true, selected: ['Стоп'], answer: '  текст\n  ', custom: true, notes: ' заметка ' });
   for (const value of ['1', 'Одобрить']) await assert.rejects(run([() => value], []), /RPC/);
+
+  const { pi, records } = await installedAsk();
+  const installed = pi.tools.get('mypi_ask');
+  for (const [id, failure, expected] of [
+    ['blank', undefined, { answer: null, cancelled: true }],
+    ['throw', new Error('select failed'), { answer: null, error: 'dialog-failed', message: 'select failed' }],
+  ] as const) {
+    const from = pi.emits.length;
+    let during: unknown[][] = [];
+    let inputs = 0;
+    const result = await installed.execute(id, { question: 'Q?', options, requireHuman: true }, undefined, undefined, {
+      ...pi.ctx, mode: 'rpc', ui: {
+        select: async (_title: string, rows: string[]) => {
+          during = pi.emits.slice(from);
+          if (failure !== undefined) throw failure;
+          return own(rows);
+        },
+        input: async () => { inputs++; return ' \t\n '; },
+      },
+    });
+    assert.deepEqual(result.details, expected);
+    assert.equal(result.isError, failure === undefined ? undefined : true);
+    assert.equal(inputs, failure === undefined ? 1 : 0);
+    assert.deepEqual(during, [pair[0]]);
+    assert.deepEqual(pi.emits.slice(from), pair);
+    assert.deepEqual(records(), []);
+  }
 });
 
 async function installedAsk(failure?: Error) {
