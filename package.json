@@ -23,6 +23,8 @@
     "tui:build": "bash scripts/tui.sh build"
   },
   "dependencies": {
+    "@juicesharp/rpiv-ask-user-question": "2.16.0",
+    "@juicesharp/rpiv-i18n": "2.16.0",
     "@modelcontextprotocol/sdk": "1.32.0",
     "better-sqlite3": "13.0.3",
     "ink": "6.3.1",

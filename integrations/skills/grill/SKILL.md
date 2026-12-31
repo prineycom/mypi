@@ -94,14 +94,21 @@ answer. The tool depends on the agent:
   option has a one-line rationale; the last option is always «Не понимаю вопрос —
   поясни» («Where /flow waits for the engineer» of `docs/PIPELINE.md`). Claude Code adds
   the free answer itself.
-- Pi — `mypi_ask`: `question` and 2–4 `options`, the recommended one first, without
-  «(рекомендую)», «Не понимаю вопрос — поясни» and «Своё слово» (the tool adds them
-  itself). The answer comes as `{answer, custom}`, or `{"answer":null,"explain":true}`.
+- Pi — `mypi_ask`: `question` and 2–4 original `options`, the recommended one
+  first without UI labels. For two or three single choices, «Не понимаю вопрос —
+  поясни» is a list item. With four or a set, enter the exact phrase alone as the
+  custom answer, without selections or a note. Both return `explain:true`.
+  Record nothing and ask the same options in plain words, even with the check on;
+  repeat whenever requested. On cancellation or error, record no answer, stop
+  asking and list the unasked questions in the summary. An automatic result with
+  `decidedBy:"question-check"` is «Принято без вас» with its `reason`, not an
+  interview answer and not another journal entry. If a question is an approval,
+  set `requireHuman:true`: require the expected explicit single choice in this
+  session (`custom:false`, no `notes`, `multiSelect` or `decidedBy`). Own text,
+  notes, sets, automatic results and messages never count as approval.
 
-When the engineer chooses «Не понимаю вопрос — поясни», record nothing and ask the same
-decision again in plain words with the same options. In Pi, if the question is
-cancelled (`cancelled`) or the tool returns an error (no interactive UI), stop asking, go
-to the summary and list the unasked questions in it.
+In Claude Code, when the engineer chooses «Не понимаю вопрос — поясни», record
+nothing and ask the same decision again in plain words with the same options.
 
 ## During the session
 
@@ -139,6 +146,11 @@ This is step 2 of the loop. Don't batch these up — capture them as they happen
 - Append the engineer's answer verbatim as a line to the level's `decisions.md`:
   `- **<decision>** (<YYYY-MM-DD>, <task key or topic>): «<verbatim answer>»`, following
   the file's existing lines, if there are any.
+  In Pi, put a complex reply in the answer field as marked JSON (see «Pi decision
+  lines» in `docs/PIPELINE.md`), still on one line. Read and decode it once on
+  continuation, using the exact original fields as data and quoting the text
+  verbatim. Leave previous lines untouched. Use the recorded decisions when
+  resuming; do not re-ask them or treat the decoded text as a new approval.
 - Write a resolved term to `glossary.md` per
   [reference/GLOSSARY-FORMAT.md](reference/GLOSSARY-FORMAT.md).
 - A decision that meets all three ADR conditions also gets `adr/NNNN-<slug>.md` per

@@ -7,8 +7,10 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CODEMODE_GUIDELINE, install, isEscape } from '../../.pi/extensions/mypi-lib/install.js';
 import type { RunCli } from '../../.pi/extensions/mypi-lib/install.js';
-import { cellWidth, wrapQuestion } from '../../.pi/extensions/mypi-lib/ask.js';
 import { runtimeDir } from '../../.pi/extensions/mypi-lib/runtime-dir.js';
+import { askRpiv, composeRpiv, prepareRpiv, readRpiv, runRpiv } from '../../.pi/extensions/mypi-lib/rpiv.js';
+import type { AskComponent, AskParams, RpivQuestion, RpivTool } from '../../.pi/extensions/mypi-lib/rpiv.js';
+import { parseCommand } from '../../src/cli/command.js';
 import { childFrame, frame, parentFrame, peerFrame, startFrame } from '../../src/modules/events/public.js';
 import { pointerLine } from '../../src/shared/switch-pointer.js';
 
@@ -30,18 +32,27 @@ function stub() {
   const terminal = { unsubscribed: 0 };
   const commands = new Map<string, { description: string; handler: (args: string, ctx: any) => Promise<void>; getArgumentCompletions?: (prefix: string) => Promise<unknown> }>();
   const tools = new Map<string, any>();
+  const toolRegistrations: string[] = [];
+  const otherTools: { name: string; exposure: string }[] = [];
+  const hookRegistrations: string[] = [];
+  const bus = new Map<string, (data: unknown) => void>();
+  const busSubscriptions: string[] = [];
   const registration = () => ({ code: 0, killed: false, stdout: JSON.stringify({ key: state.key, registered: true }) + '\n', stderr: '' });
   const state = { id: 's1', key: 'global', idle: true, name: undefined as string | undefined, file: undefined as string | undefined, header: null as { parentSession?: string } | null, leaf: null as string | null,
     result: (_command: string, args: string[]): unknown => args[1] === 'session' ? registration() : { code: 0, killed: false, stdout: '', stderr: '' } };
   const api = {
-    on(name: string, handler: (event: any, ctx: any) => Promise<unknown> | unknown) { handlers.set(name, handler); },
+    on(name: string, handler: (event: any, ctx: any) => Promise<unknown> | unknown) { hookRegistrations.push(name); handlers.set(name, handler); },
     registerMcpServer(name: string, config: unknown) { servers.push({ name, config }); },
     unregisterMcpServer(name: string) { removed.push(name); },
     registerCommand(name: string, command: { description: string; handler: (args: string, ctx: any) => Promise<void>; getArgumentCompletions?: (prefix: string) => Promise<unknown> }) { commands.set(name, command); },
     async exec(command: string, args: string[], options: unknown) { calls.push([command, args, options]); return state.result(command, args); },
     sendUserMessage(content: string, options?: unknown) { sent.push([content, options]); },
-    registerTool(tool: any) { tools.set(tool.name, tool); },
-    events: { emit(channel: string, data: unknown) { emits.push([channel, data]); }, on() {} },
+    registerTool(tool: any) { toolRegistrations.push(tool.name); tools.set(tool.name, tool); },
+    getAllTools: () => [...tools.values(), ...otherTools],
+    events: {
+      emit(channel: string, data: unknown) { emits.push([channel, data]); bus.get(channel)?.(data); },
+      on(channel: string, handler: (data: unknown) => void) { busSubscriptions.push(channel); bus.set(channel, handler); },
+    },
   };
   const ctx = { hasUI: true, ui: { notify(message: string, level: string) { notes.push([message, level]); },
     setStatus(key: string, text: string | undefined) { statuses.push([key, text]); },
@@ -64,15 +75,714 @@ function stub() {
     return event.systemPromptOptions as { sections: Record<string, string>; toolGuidelines?: Record<string, string[]> };
   };
   return { api: api as never, handlers, commands, tools, ctx, servers, removed, calls, sent, notes, statuses, inputs, terminal, state, start, stop, turn,
-    options, registration, emits };
+    options, registration, emits, toolRegistrations, hookRegistrations, busSubscriptions, otherTools, events: api.events };
 }
+
+test('RPIV: a single question tool after reload', async () => {
+  const execute = async () => ({ details: { answers: [], cancelled: true } });
+  const definition = { name: 'ask_user_question', exposure: 'model-only', execute, promptGuidelines: ['raw RPIV guidance'] };
+  for (const reason of ['startup', 'reload']) {
+    const pi = stub();
+    install(pi.api, root, serve, undefined);
+    const originalHooks = [...pi.hookRegistrations];
+    let localRegistrations = 0;
+    const tool = await composeRpiv((local: any) => {
+      local.events.on('rpiv:ask-user:answer', () => assert.fail('unexpected incoming answer'));
+      local.events.emit('rpiv:ask-user:prompt', {});
+      local.on('before_agent_start', () => assert.fail('raw RPIV prompt hook ran'));
+      local.registerTool(definition);
+      localRegistrations++;
+    });
+    assert.equal(localRegistrations, 1);
+    assert.equal(tool?.execute, execute);
+    await pi.start(reason);
+    assert.deepEqual(pi.toolRegistrations, ['mypi_ask']);
+    assert.deepEqual(pi.hookRegistrations, originalHooks);
+    assert.deepEqual(pi.busSubscriptions, []);
+    assert.deepEqual(pi.emits, []);
+    assert.deepEqual((await pi.options()).toolGuidelines, { codemode: [CODEMODE_GUIDELINE] });
+    await pi.stop('reload');
+  }
+  await assert.rejects(composeRpiv(undefined), /RPIV.*factory/i);
+  for (const definitions of [[], [definition, definition], [{ ...definition, exposure: 'direct' }], [{ ...definition, execute: undefined }]]) {
+    await assert.rejects(composeRpiv((local: any) => definitions.forEach(tool => local.registerTool(tool))), /RPIV.*definition/i);
+  }
+});
+
+const rpivQuestion = { question: 'Which?', header: 'Scope', multiSelect: false,
+  options: [{ label: 'A', description: 'Alpha' }, { label: 'B', description: 'Beta' }] };
+const rpivCancelled = { answers: [], cancelled: true };
+const rpivConfirmed = { answers: [{ questionIndex: 0, question: 'Which?', kind: 'option', answer: 'B' }], cancelled: false };
+const tui = { terminal: { rows: 24, columns: 80 }, requestRender() {} };
+const theme = { fg: (_color: string, text: string) => text, bold: (text: string) => text };
+const kb = { matches: (data: string, _id: string) => data === '\x1b' };
+
+async function rpivDialog() {
+  let done!: (details: unknown) => void;
+  const tool = await composeRpiv((local: any) => {
+    local.events.on('rpiv:ask-user:answer', () => done(rpivConfirmed));
+    const execute: RpivTool['execute'] = async (call, params, signal, update, ctx) => {
+      local.events.emit('herdr:blocked', { active: true });
+      local.events.emit('rpiv:ask-user:prompt', { toolCallId: call });
+      assert.equal(call, 'rpiv-call');
+      assert.deepEqual(params, { questions: [rpivQuestion] });
+      assert.ok(signal instanceof AbortSignal);
+      assert.equal(update, undefined);
+      const details = await ctx.ui.custom!<unknown>((_tui, _theme, keys, finish) => {
+        done = finish;
+        assert.equal(keys, kb);
+        return component;
+      }, { blocked: { kind: 'question', message: 'RPIV' } });
+      local.events.emit('herdr:blocked', { active: false });
+      return { details };
+    };
+    local.registerTool({ name: 'ask_user_question', exposure: 'model-only', execute });
+  });
+  let draft: string | undefined;
+  const component = { render: () => ['stock component'], invalidate() {}, handleInput(data: string) {
+    if (data === '\x1b') done(draft === undefined ? rpivCancelled : { answers: [{ kind: 'custom', answer: draft }], cancelled: true });
+    else draft = data;
+  } };
+  let mount!: () => AskComponent;
+  const finishes: unknown[] = [];
+  const pi = stub();
+  const controller = new AbortController();
+  const ctx: Parameters<RpivTool['execute']>[4] = { hasUI: true, mode: 'tui', ui: {
+    select: async () => assert.fail('unexpected select fallback'), input: async () => assert.fail('unexpected input fallback'),
+    custom: (factory, opts) => new Promise(resolve => {
+      assert.deepEqual(opts, { blocked: { kind: 'question', message: 'RPIV' } });
+      mount = () => factory(tui, theme, kb, value => { finishes.push(value); resolve(value); });
+    }),
+  } };
+  const run = () => runRpiv(tool, 'rpiv-call', rpivQuestion, controller.signal, undefined, ctx, () => true, pi.events);
+  return { run, controller, pi, finishes, component, mount: () => mount(), confirm: () => done(rpivConfirmed) };
+}
+
+test('RPIV: Escape in the list or with a draft gives no answer', async () => {
+  for (const draft of [undefined, '  draft\n  ']) {
+    const dialog = await rpivDialog();
+    const result = dialog.run();
+    assert.deepEqual(dialog.pi.emits, [pair[0]]);
+    const component = dialog.mount();
+    assert.equal(component, dialog.component);
+    if (draft !== undefined) component.handleInput!(draft);
+    component.handleInput!('\x1b');
+    assert.deepEqual(await result, rpivCancelled);
+    assert.equal(dialog.finishes.length, 1);
+    assert.deepEqual(dialog.pi.emits, pair);
+  }
+});
+
+test('RPIV: an answer event with the same ID cannot finish the dialog', async () => {
+  const dialog = await rpivDialog();
+  const result = dialog.run();
+  assert.deepEqual(dialog.pi.emits, [pair[0]]);
+  dialog.mount();
+  const foreign = { toolCallId: 'rpiv-call', answers: [{ questionIndex: 0, optionIndexes: [0] }] };
+  dialog.pi.events.emit('rpiv:ask-user:answer', foreign);
+  assert.deepEqual(dialog.finishes, []);
+  dialog.confirm();
+  assert.deepEqual(await result, rpivConfirmed);
+  dialog.pi.events.emit('rpiv:ask-user:answer', foreign);
+  assert.deepEqual(dialog.finishes, [rpivConfirmed]);
+  assert.deepEqual(dialog.pi.emits.filter(event => event[0] === 'herdr:blocked'), pair);
+});
+
+test('RPIV: abort and late done release Pi once, including a late mount', async () => {
+  for (const mounted of [true, false]) {
+    const dialog = await rpivDialog();
+    const result = dialog.run();
+    assert.deepEqual(dialog.pi.emits, [pair[0]]);
+    if (mounted) dialog.mount();
+    dialog.controller.abort();
+    await assert.rejects(result, { name: 'AbortError' });
+    if (mounted) dialog.confirm();
+    else assert.notEqual(dialog.mount(), dialog.component);
+    assert.deepEqual(dialog.finishes, [rpivCancelled]);
+    assert.deepEqual(dialog.pi.emits, pair);
+  }
+  const dialog = await rpivDialog();
+  dialog.controller.abort();
+  await assert.rejects(dialog.run(), { name: 'AbortError' });
+  assert.deepEqual(dialog.pi.emits, []);
+});
+
+const explanation = 'Не понимаю вопрос — поясни';
+const explanationHint = `Чтобы попросить пояснение, введите в своём ответе ровно „${explanation}“ без отметок и заметки`;
+const response = (question: string, kind: string, answer: string | null, extra = {}) => ({
+  cancelled: false, answers: [{ questionIndex: 0, question, kind, answer, ...extra }],
+});
+
+test('RPIV: two to four originals and only the applicable explanation route', () => {
+  const long = 'Описание очень длинного варианта, без усечения. '.repeat(5);
+  const header = 'Очень длинный заголовок';
+  const text = 'Вопрос?\n\nВторой абзац.\x1b[31m';
+  for (const options of [['Other', 'B'], ['A', 'A', 'Type something.'], [long, 'Next', 'Далее', 'Вариант 1']]) {
+    const descriptions = options.map((_, i) => `описание ${i}\n\nещё строка`);
+    const question = prepareRpiv({ question: text, options, header, descriptions });
+    const labels = question.options.map(o => o.label);
+    assert.equal(question.header, 'Вопрос');
+    assert.ok(question.question.startsWith('Вопрос: ' + header + '\n\nВопрос?\n\nВторой абзац.'));
+    assert.ok(!question.question.includes('\x1b'));
+    assert.equal(question.question.includes(explanationHint), options.length === 4);
+    assert.equal(labels.length, Math.min(options.length + 1, 4));
+    assert.equal(new Set(labels).size, labels.length);
+    assert.match(labels[0]!, /рекомендую/);
+    if (options.length < 4) assert.equal(labels.at(-1), explanation);
+    for (const [i, option] of options.entries()) {
+      const label = labels[i]!;
+      const description = question.options[i]!.description;
+      assert.ok(label.length <= 60 && !['Other', 'Type something.', 'Next', 'Далее'].includes(label));
+      assert.ok(description.includes(descriptions[i]!));
+      if (!label.includes(option)) assert.ok(description.includes(option));
+      assert.deepEqual(readRpiv(question, options, response(question.question, 'option', label)), { answer: option, custom: false });
+    }
+  }
+  assert.throws(() => prepareRpiv({ question: text, options: ['A', 'B'], descriptions: ['A only'] }), /descriptions/);
+  const approval = prepareRpiv({ question: 'Продолжить?', options: ['Одобрить', 'Стоп'], multiSelect: true, requireHuman: true });
+  assert.equal(approval.multiSelect, false);
+  assert.equal(approval.options[2]?.label, explanation);
+});
+
+test('RPIV: only the applicable exact explanation, never a note or cancelled draft', () => {
+  const explain = { answer: null, explain: true };
+  const options = ['A', 'B', 'C', 'D'];
+  for (const multiSelect of [false, true]) {
+    const question = prepareRpiv({ question: 'Q?', options, multiSelect });
+    const kind = multiSelect ? 'multi' : 'custom';
+    const extras = multiSelect ? { selected: [] } : {};
+    const read = (answer: string, notes?: string) => readRpiv(question, options,
+      response(question.question, kind, answer, { ...extras, ...(notes === undefined ? {} : { notes }) }));
+    assert.ok(question.question.includes(explanationHint));
+    assert.deepEqual(read(explanation), explain);
+    for (const typed of ['Поясни', explanation + ' ', explanation.toLowerCase()]) {
+      assert.deepEqual(read(typed), multiSelect ? { answer: null, cancelled: true } : { answer: typed, custom: true });
+    }
+    assert.deepEqual(read(explanation, 'Я уточню'), multiSelect ? { answer: null, cancelled: true }
+      : { answer: explanation, custom: true, notes: 'Я уточню' });
+    assert.deepEqual(readRpiv(question, options, { ...response(question.question, kind, explanation, extras), cancelled: true }),
+      { answer: null, cancelled: true });
+  }
+  const small = options.slice(0, 3);
+  const question = prepareRpiv({ question: 'Q?', options: small });
+  const read = (kind: string, answer: string, extra = {}) => readRpiv(question, small, response(question.question, kind, answer, extra));
+  assert.deepEqual(read('option', explanation), explain);
+  assert.deepEqual(read('custom', explanation), { answer: explanation, custom: true });
+  assert.deepEqual(read('option', 'B', { notes: explanation }), { answer: 'B', custom: false, notes: explanation });
+  for (const invalid of [response('a different question', 'option', 'B'), response(question.question, 'option', 'unlisted'),
+    response(question.question, 'option', 'B', { questionIndex: 1 }), response(question.question, 'multi', null, { selected: ['B'] }),
+    { ...response(question.question, 'option', 'B'), unanswered: [0] }]) {
+    assert.throws(() => readRpiv(question, small, invalid), /RPIV/);
+  }
+});
+
+test('RPIV: a confirmed set keeps selected originals, text and note separate', () => {
+  const options = ['Other', 'B', 'C'];
+  const question = prepareRpiv({ question: 'Q?', options, multiSelect: true });
+  const labels = question.options.map(o => o.label);
+  const selected = [labels[2]!, labels[0]!, labels[0]!];
+  const read = (answer: string | null, extra = {}) => readRpiv(question, options,
+    response(question.question, 'multi', answer, { selected, ...extra }));
+  const text = '  one, two\n\n three | " \\  ';
+  const note = '  note\nagain  ';
+  for (const answer of [null, text, explanation]) for (const notes of [undefined, note, explanation]) {
+    assert.deepEqual(read(answer, notes === undefined ? {} : { notes }),
+      { multiSelect: true, selected: ['Other', 'C'], answer, custom: answer !== null, ...(notes === undefined ? {} : { notes }) });
+  }
+  assert.deepEqual(read('  ', { selected: [] }), { answer: null, cancelled: true });
+  assert.throws(() => read(null, { selected: ['missing'] }), /RPIV/);
+  assert.throws(() => read(null, { selected: undefined }), /RPIV/);
+});
+
+test('RPIV RPC: exact returned list rows, typed input, cancel and explanation', async () => {
+  const options = ['Одобрить', 'Стоп', 'C', 'D'];
+  const signal = new AbortController().signal;
+  const tool: RpivTool = { execute: async () => assert.fail('RPC attempted RPIV’s TUI path') };
+  const run = async (choices: ((rows: string[]) => string | undefined)[], values: (string | undefined)[], flags = {}) => {
+    const pi = stub();
+    const result = await askRpiv(tool, 'rpc', prepareRpiv({ question: 'Q?', options, ...flags }), options, signal, undefined, {
+      mode: 'rpc', hasUI: true, ui: {
+        select: async (_title, rows, opts) => { assert.equal(opts?.signal, signal); return choices.shift()!(rows); },
+        input: async (_title, _placeholder, opts) => {
+          assert.equal(opts?.signal, signal);
+          assert.ok(values.length > 0, 'unexpected RPC input prompt');
+          return values.shift();
+        },
+      },
+    }, () => true, pi.events);
+    assert.deepEqual(values, []);
+    assert.deepEqual(pi.emits, pair);
+    return result;
+  };
+  const own = (rows: string[]) => rows.find(row => row === 'Своё слово');
+  const notes = (rows: string[]) => rows.find(row => row === 'Заметки:');
+  const submit = (rows: string[]) => rows.find(row => row === 'Отправить ответы');
+  assert.deepEqual(await run([r => r[0]], [], { requireHuman: true }), { answer: 'Одобрить', custom: false });
+  assert.deepEqual(await run([r => r[1]], [], { requireHuman: true }), { answer: 'Стоп', custom: false });
+  for (const text of ['1', 'Одобрить', '  своё\nслово  ']) {
+    assert.deepEqual(await run([own], [text], { requireHuman: true }), { answer: text, custom: true });
+  }
+  assert.deepEqual(await run([own], [explanation]), { answer: null, explain: true });
+  assert.deepEqual(await run([own], [undefined]), { answer: null, cancelled: true });
+  assert.deepEqual(await run([() => undefined], []), { answer: null, cancelled: true });
+  assert.deepEqual(await run([r => r[1], notes, own, submit], [' заметка ', '  текст\n  '], { multiSelect: true }),
+    { multiSelect: true, selected: ['Стоп'], answer: '  текст\n  ', custom: true, notes: ' заметка ' });
+  for (const value of ['1', 'Одобрить']) await assert.rejects(run([() => value], []), /RPC/);
+
+  const { pi, records } = await installedAsk();
+  const installed = pi.tools.get('mypi_ask');
+  for (const [id, failure, expected] of [
+    ['blank', undefined, { answer: null, cancelled: true }],
+    ['throw', new Error('select failed'), { answer: null, error: 'dialog-failed', message: 'select failed' }],
+  ] as const) {
+    const from = pi.emits.length;
+    let during: unknown[][] = [];
+    let inputs = 0;
+    const result = await installed.execute(id, { question: 'Q?', options, requireHuman: true }, undefined, undefined, {
+      ...pi.ctx, mode: 'rpc', ui: {
+        select: async (_title: string, rows: string[]) => {
+          during = pi.emits.slice(from);
+          if (failure !== undefined) throw failure;
+          return own(rows);
+        },
+        input: async () => { inputs++; return ' \t\n '; },
+      },
+    });
+    assert.deepEqual(result.details, expected);
+    assert.equal(result.isError, failure === undefined ? undefined : true);
+    assert.equal(inputs, failure === undefined ? 1 : 0);
+    assert.deepEqual(during, [pair[0]]);
+    assert.deepEqual(pi.emits.slice(from), pair);
+    assert.deepEqual(records(), []);
+  }
+});
+
+async function installedAsk(failure?: Error) {
+  const pi = stub();
+  const asked: { call: string; question: RpivQuestion }[] = [];
+  const mounts: ((details: unknown) => void)[] = [];
+  const tool = await composeRpiv((local: any) => {
+    const execute: RpivTool['execute'] = async (call, { questions: [question] }, _signal, _update, ctx) => {
+      asked.push({ call, question });
+      const details = await ctx.ui.custom!<unknown>((_tui, _theme, _keys, done) => {
+        mounts.push(done);
+        return { render: () => [], invalidate() {} };
+      });
+      return { details };
+    };
+    local.on('before_agent_start', () => assert.fail('raw RPIV hook'));
+    local.registerTool({ name: 'ask_user_question', exposure: 'model-only', execute });
+  });
+  install(pi.api, root, serve, undefined, process.pid, undefined, undefined, failure ?? tool);
+  pi.state.key = 'MP-12';
+  pi.state.file = '/session.jsonl';
+  const ok = (payload: unknown) => ({ code: 0, stdout: JSON.stringify(payload), stderr: '' });
+  const state = { check: ok({ ask: true }), write: ok({ saved: '4' }), dialogError: undefined as Error | undefined };
+  const original = pi.state.result;
+  pi.state.result = (cmd, args) => args[1] === 'ask' ? state.check : args[1] === 'journal' ? state.write : original(cmd, args);
+  await pi.start('startup');
+  const ask = (id: string | undefined, params: Partial<AskParams> = {}, signal?: AbortSignal, hasUI = true) => pi.tools.get('mypi_ask').execute(id,
+    { question: 'Q?\n\nDetails.', options: ['A', 'B'], ...params }, signal, undefined, { ...pi.ctx, mode: 'tui', hasUI, ui: {
+      custom: (factory: any) => new Promise(resolve => {
+        if (state.dialogError) throw state.dialogError;
+        factory(tui, theme, kb, resolve);
+      }),
+      select: async () => assert.fail('unexpected select fallback'), input: async () => assert.fail('unexpected input fallback'),
+    } });
+  const reply = (kind: string, answer: string | null, extra = {}) => {
+    assert.ok(mounts.length > 0);
+    mounts.at(-1)!(response(asked.at(-1)!.question.question, kind, answer, extra));
+  };
+  const checks = () => pi.calls.filter(([, args]) => (args as string[])[1] === 'ask');
+  const records = () => pi.calls.filter(([, args]) => (args as string[])[1] === 'journal');
+  return { pi, state, ok, ask, asked, mounts, reply, checks, records };
+}
+
+test('mypi_ask: only the stock panel, with no legacy path when RPIV is unavailable', async () => {
+  const pi = stub();
+  install(pi.api, root, serve, undefined);
+  await pi.start('startup');
+  const calls = pi.calls.length;
+  const tool = pi.tools.get('mypi_ask');
+  let prompts = 0;
+  const unexpected = async () => { prompts++; return undefined; };
+  const reply = await tool.execute('missing', { question: 'Q?', options: ['A', 'B'] }, undefined, undefined,
+    { ...pi.ctx, mode: 'tui', ui: { custom: unexpected, select: unexpected, input: unexpected } });
+  assert.equal(reply.isError, true);
+  assert.equal(reply.terminate, undefined);
+  assert.equal(reply.details.error, 'rpiv-unavailable');
+  assert.equal(prompts, 0);
+  assert.equal(pi.calls.length, calls);
+  assert.deepEqual(pi.emits, []);
+  assert.deepEqual(pi.toolRegistrations, ['mypi_ask']);
+  assert.equal(tool.label, 'mypi ask');
+  assert.equal(tool.executionMode, 'sequential');
+  assert.equal('exposure' in tool, false);
+  assert.equal(tool.parameters.properties.options.minItems, 2);
+  assert.equal(tool.parameters.properties.options.maxItems, 4);
+  assert.deepEqual(tool.parameters.required, ['question', 'options']);
+
+  const ready = await installedAsk();
+  const preAborted = AbortSignal.abort();
+  assert.deepEqual((await ready.ask('pre-abort', {}, preAborted)).details, { answer: null, cancelled: true });
+  assert.deepEqual(ready.pi.emits, []);
+  assert.equal(ready.asked.length, 0);
+  assert.equal(ready.checks().length, 0);
+  ready.state.dialogError = new Error('stock dialog failed');
+  const failed = await ready.ask('throws');
+  assert.equal(failed.isError, true);
+  assert.deepEqual(failed.details, { answer: null, error: 'dialog-failed', message: 'stock dialog failed' });
+  assert.deepEqual(ready.pi.emits, pair);
+  assert.deepEqual(ready.records(), []);
+  ready.state.dialogError = undefined;
+  const pending = ready.ask('confirm');
+  await settled();
+  assert.deepEqual(ready.asked.map(entry => entry.call), ['throws', 'confirm']);
+  assert.equal(ready.mounts.length, 1);
+  assert.deepEqual(ready.pi.emits, [...pair, pair[0]]);
+  assert.deepEqual(ready.records(), []);
+  ready.reply('option', 'A (рекомендую)');
+  const confirmed = await pending;
+  const expected = { answer: 'A', custom: false };
+  assert.deepEqual(confirmed.details, expected);
+  assert.deepEqual(confirmed.content, [{ type: 'text', text: JSON.stringify(expected) }]);
+  assert.equal(confirmed.isError, undefined);
+  assert.deepEqual(ready.pi.emits, [...pair, ...pair]);
+  assert.equal(ready.records().length, 1);
+});
+
+test('mypi_ask: one live tool, Jev uses originals and both explanation paths bypass once', async () => {
+  const { pi, ask, asked, mounts, reply, checks, records, state, ok } = await installedAsk();
+  assert.deepEqual(pi.toolRegistrations, ['mypi_ask']);
+  assert.deepEqual(pi.busSubscriptions, []);
+  assert.deepEqual((await pi.options()).toolGuidelines, { codemode: [CODEMODE_GUIDELINE] });
+  state.check = ok({ ask: false, chosen: 'A', reason: 'noise' });
+  const auto = await ask('auto');
+  assert.deepEqual(auto.details, { answer: 'A', custom: false, decidedBy: 'question-check', reason: 'noise' });
+  assert.deepEqual(JSON.parse(auto.content[0].text), auto.details);
+  assert.deepEqual(checks()[0]?.[1], [cli, 'ask', 'check', '--agent', 'pi', '--native-id', 's1', '--call', 'mypi_ask:auto', '--question=Q?\n\nDetails.',
+    '--options', '["A","B"]', '--file', '/session.jsonl']);
+  assert.equal((checks()[0]?.[2] as { timeout: number }).timeout, 20000);
+  assert.equal(asked.length, 0);
+  assert.deepEqual(pi.emits, []);
+  assert.deepEqual(records(), []);
+  const explaining = { answer: null, explain: true };
+  let i = 0;
+  for (const options of [['A', 'B'], ['A', 'B', 'C', 'D']]) {
+    state.check = ok({ ask: true });
+    const events: number = pi.emits.length;
+    const before = checks().length;
+    const pending = ask(`explain-${++i}`, { options });
+    await settled();
+    assert.deepEqual(pi.emits.slice(events), [pair[0]]);
+    reply(options.length === 2 ? 'option' : 'custom', explanation);
+    const explained = await pending;
+    assert.deepEqual(explained.details, explaining);
+    assert.deepEqual(explained.content, [{ type: 'text', text: JSON.stringify(explaining) }]);
+    assert.equal(explained.isError, undefined);
+    assert.deepEqual(pi.emits.slice(events), pair);
+    assert.deepEqual(records(), []);
+    assert.equal(checks().length, before + 1);
+    state.check = ok({ ask: false, chosen: 'A', reason: 'noise' });
+    const repeated = ask(`repeat-${i}`, { question: 'Simpler?', options });
+    await settled();
+    assert.equal(asked.at(-1)?.call, `repeat-${i}`);
+    assert.equal(checks().length, before + 1);
+    reply(options.length === 2 ? 'option' : 'custom', explanation);
+    const reExplained = await repeated;
+    assert.deepEqual(reExplained.details, explaining);
+    assert.deepEqual(reExplained.content, [{ type: 'text', text: JSON.stringify(explaining) }]);
+    assert.equal(reExplained.isError, undefined);
+    assert.deepEqual(pi.emits.slice(events), [...pair, ...pair]);
+    const final = ask(`cancel-${i}`, { question: 'Simplest?', options });
+    await settled();
+    assert.equal(asked.at(-1)?.call, `cancel-${i}`);
+    const done = asked.at(-1)!;
+    assert.ok(done.question.question.startsWith('Simplest?'));
+    await pi.stop('reload');
+    assert.deepEqual((await final).details, { answer: null, cancelled: true });
+    await pi.start('reload');
+    assert.deepEqual((await ask(`after-${i}`, { options })).details, auto.details);
+    assert.deepEqual(pi.emits.slice(events), [...pair, ...pair, ...pair]);
+  }
+  const before = checks().length;
+  const panels = asked.length, mounted = mounts.length, events = pi.emits.length;
+  const headless = await ask('headless', {}, undefined, false);
+  assert.equal(headless.isError, true);
+  assert.deepEqual(headless.details, { answer: null, error: 'no-ui' });
+  assert.equal(asked.length, panels);
+  assert.equal(mounts.length, mounted);
+  assert.deepEqual(pi.emits.slice(events), []);
+  assert.equal(checks().length, before);
+  assert.deepEqual(records(), []);
+});
+
+test('mypi_ask: the CLI parses a leading-hyphen question without changing its text', async () => {
+  const { ask, checks, state, ok } = await installedAsk();
+  const question = '--help:\n  Which behavior should we keep?  \n';
+  state.check = ok({ ask: false, chosen: 'A', reason: 'noise' });
+  await ask('leading-hyphen', { question });
+  assert.equal(checks().length, 1);
+  const parsed = parseCommand((checks()[0]![1] as string[]).slice(1));
+  assert.equal(parsed.type, 'workspace');
+  assert.equal(parsed.name, 'ask check');
+  assert.equal(parsed.options.question, question);
+});
+
+test('mypi_ask: a confirmed re-ask consumes the explanation bypass in the same session', async () => {
+  const { pi, ask, asked, mounts, reply, checks, records, state, ok } = await installedAsk();
+  const original = ask('explain');
+  await settled();
+  reply('option', explanation);
+  assert.deepEqual((await original).details, { answer: null, explain: true });
+  assert.equal(checks().length, 1);
+  assert.deepEqual(records(), []);
+
+  state.check = ok({ ask: false, chosen: 'A', reason: 'noise' });
+  const effects = () => [checks().length, asked.length, mounts.length, pi.emits.length, records().length];
+  const before = effects();
+  for (const id of [undefined, '', ' \t\n ']) {
+    const pending = ask(id, { question: 'Not a valid re-ask' });
+    await settled();
+    if (mounts.length > before[2]!) reply('option', 'B');
+    const rejected = await pending;
+    assert.deepEqual({ error: rejected.isError, answer: rejected.details.answer, effects: effects() },
+      { error: true, answer: null, effects: before }, `invalid tool call ID: ${JSON.stringify(id)}`);
+  }
+  const id = '  simplified/1  ';
+  const simplified = ask(id, { question: 'Simpler?' });
+  await settled();
+  assert.equal(asked.at(-1)?.call, id);
+  reply('option', 'B');
+  assert.deepEqual((await simplified).details, { answer: 'B', custom: false });
+  assert.equal(checks().length, 1);
+  assert.equal(records().length, 1);
+  assert.equal(JSON.parse((records()[0]![1] as string[])[6]!).call, 'mypi_ask:' + id);
+
+  const ordinary = ask('ordinary');
+  await settled();
+  if (asked.at(-1)?.call === 'ordinary') reply('option', 'B');
+  const verdict = await ordinary;
+  assert.equal(checks().length, 2);
+  assert.deepEqual(verdict.details, { answer: 'A', custom: false, decidedBy: 'question-check', reason: 'noise' });
+  assert.deepEqual(asked.map(({ call }) => call), ['explain', id]);
+  assert.equal(records().length, 1);
+});
+
+test('mypi_ask: exact confirmed answer, approval provenance and one scoped journal call', async () => {
+  const { pi, ask, asked, reply, checks, records, state, ok } = await installedAsk();
+  state.check = ok({ ask: false, chosen: 'A', reason: 'noise' });
+  const text = '  one | " \\ \n\n Одобрить  ';
+  const multi = ask('multi', { multiSelect: true });
+  await settled();
+  reply('multi', text, { selected: [asked.at(-1)!.question.options[1]!.label], notes: '  note  ' });
+  const expected = { multiSelect: true, selected: ['B'], answer: text, custom: true, notes: '  note  ' };
+  const result = await multi;
+  assert.deepEqual(result.details, expected);
+  assert.deepEqual(JSON.parse(result.content[0].text), expected);
+  let args = records()[0]?.[1] as string[];
+  assert.deepEqual(args.slice(0, 5), [cli, 'journal', 'add', '--kind', 'decision']);
+  assert.deepEqual(JSON.parse(args[6]!), { by: 'engineer', question: 'Q?\n\nDetails.', options: ['A', 'B'], chosenParts: expected, session: 's1', call: 'mypi_ask:multi' });
+  assert.deepEqual(args.slice(7), ['-s', 'task:MP-12']);
+  assert.equal(records().length, 1);
+  const approval = ask('approval', { options: ['Одобрить', 'Стоп'], multiSelect: true, requireHuman: true });
+  await settled();
+  assert.equal(asked.at(-1)?.question.multiSelect, false);
+  reply('custom', 'Одобрить');
+  assert.deepEqual((await approval).details, { answer: 'Одобрить', custom: true });
+  args = records()[1]?.[1] as string[];
+  assert.equal(JSON.parse(args[6]!).chosen, 'Одобрить');
+  assert.deepEqual(checks(), []);
+  state.check = ok({ ask: true });
+  const longText = '  Своё решение целиком:\n\n' + 'слово '.repeat(200) + '\n  Последняя строка.  ';
+  pi.state.file = undefined;
+  const beforeCustom = pi.calls.length;
+  const custom = ask('long-custom');
+  await settled();
+  reply('custom', longText);
+  const typed = await custom;
+  assert.deepEqual(typed.details, { answer: longText, custom: true });
+  assert.deepEqual(JSON.parse(typed.content[0].text), typed.details);
+  const signal = (checks()[0]?.[2] as { signal?: AbortSignal })?.signal;
+  assert.ok(signal instanceof AbortSignal);
+  assert.deepEqual(pi.calls.slice(beforeCustom), [
+    ['node', [cli, 'ask', 'check', '--agent', 'pi', '--native-id', 's1', '--call', 'mypi_ask:long-custom', '--question=Q?\n\nDetails.',
+      '--options', '["A","B"]'], { cwd: root, timeout: 20000, signal }],
+    ['node', [cli, 'journal', 'add', '--kind', 'decision', '--data',
+      JSON.stringify({ by: 'engineer', question: 'Q?\n\nDetails.', options: ['A', 'B'], chosen: longText, session: 's1', call: 'mypi_ask:long-custom' }),
+      '-s', 'task:MP-12'], { cwd: root, timeout: 5000, signal }],
+  ]);
+  state.write = ok({});
+  const uncertain = ask('uncertain');
+  await settled();
+  reply('option', asked.at(-1)!.question.options[1]!.label);
+  const denied = await uncertain;
+  assert.equal(denied.isError, true);
+  assert.equal(denied.terminate, undefined);
+  assert.equal(denied.details.answer, null);
+  assert.equal(denied.details.error, 'journal-failed');
+  assert.equal(records().length, 4);
+  assert.deepEqual(pi.emits, [...pair, ...pair, ...pair, ...pair]);
+});
+
+test('mypi_ask: an unconfirmed automatic write cannot return a decision or open the panel', async () => {
+  const { pi, ask, asked, reply, checks, records, state, ok } = await installedAsk();
+  for (const check of [
+    ok({ ask: true, error: 'journal-failed' }),
+    { code: 1, stdout: '', stderr: 'no acknowledgement' },
+    { ...ok({ ask: false, chosen: 'A', reason: 'noise' }), killed: true },
+    { code: 0, stdout: '{', stderr: '' },
+    ok({ ask: false, chosen: 'B', reason: 'wrong choice' }),
+    ok({ ask: false, chosen: 'A', reason: ' ' }),
+  ]) {
+    state.check = check;
+    const before = asked.length;
+    const pending = ask('replay');
+    await settled();
+    if (asked.length > before) reply('option', 'B');
+    const result = await pending;
+    assert.equal(result.isError, true);
+    assert.equal(result.terminate, undefined);
+    assert.deepEqual(result.details, { answer: null, error: 'journal-failed',
+      message: 'The decision was not confirmed in the journal. Check the journal before proceeding; do not retry the write blindly.' });
+    assert.equal(asked.length, 0);
+    assert.deepEqual(pi.emits, []);
+    assert.deepEqual(records(), []);
+  }
+  assert.equal(checks().length, 6);
+});
+
+test('mypi_ask: cancelling a flow question after an answer leaves the stop follow-up available', async () => {
+  const { pi, ask, reply, mounts, records } = await installedAsk();
+  await pi.commands.get('flow')!.handler('fx MP-12', pi.ctx);
+  assert.deepEqual(pi.sent, [['/skill:flow fx MP-12', { expandPromptTemplates: true }]]);
+  const first = ask('flow-first');
+  await settled();
+  reply('option', 'B');
+  assert.deepEqual((await first).details, { answer: 'B', custom: false });
+  const written = records();
+  assert.equal(written.length, 1);
+
+  const next = ask('flow-next');
+  await settled();
+  assert.equal(mounts.length, 2);
+  mounts[1]!(rpivCancelled);
+  const stopped = await next;
+  const cancelled = { answer: null, cancelled: true };
+  assert.deepEqual(stopped.details, cancelled);
+  assert.deepEqual(stopped.content, [{ type: 'text', text: JSON.stringify(cancelled) }]);
+  assert.equal(stopped.isError, undefined);
+  assert.equal(stopped.terminate, undefined);
+  assert.deepEqual(records(), written);
+  assert.deepEqual(pi.emits, [...pair, ...pair]);
+});
+
+test('mypi_ask: an unregistered hand fork gets warmup but cannot ask or record a decision', async () => {
+  const { pi, ask, asked, reply, checks, records, ok } = await installedAsk();
+  pi.state.id = 'fork';
+  pi.state.header = { parentSession: '/parent.jsonl' };
+  const original = pi.state.result;
+  pi.state.result = (cmd, args) => args[2] === 'register' ? ok({ key: 'global', registered: false })
+    : args[1] === 'warmup' ? { code: 0, stdout: '# mypi warmup: global\n', stderr: '' } : original(cmd, args);
+  await pi.start('startup');
+  assert.deepEqual(pi.calls.slice(-2), [reg('fork', '--fork'), warm('global')]);
+  assert.equal((await pi.turn()).mypi_context, '# mypi warmup: global\n');
+  const pending = ask('unregistered');
+  await settled();
+  if (asked.length > 0) reply('option', 'B');
+  const result = await pending;
+  assert.equal(result.details.error, 'session-unavailable');
+  assert.equal(result.isError, true);
+  assert.deepEqual([...asked, ...checks(), ...records(), ...pi.emits], []);
+});
+
+test('mypi_ask: nested calls cannot overlap a wait, and abort releases only the old call', async t => {
+  const { pi, ask, asked, mounts, reply, checks, records } = await installedAsk();
+  const controller = new AbortController();
+  t.after(() => controller.abort());
+  const first = ask('script/1', {}, controller.signal);
+  assert.equal(checks().length, 1);
+  const nested = ask('script/2', {}, controller.signal);
+  assert.equal(checks().length, 1, 're-entry must not run Jev, even before the panel mounts');
+  assert.equal((await nested).details.error, 'question-active');
+  await settled();
+  const previous = mounts[0]!;
+  const whileWaiting = await ask('script/3');
+  assert.equal(whileWaiting.isError, true);
+  assert.equal(whileWaiting.details.error, 'question-active');
+  assert.deepEqual(asked.map(({ call }) => call), ['script/1']);
+  assert.deepEqual(pi.emits, [pair[0]]);
+  assert.deepEqual(records(), []);
+
+  controller.abort();
+  assert.deepEqual((await first).details, { answer: null, cancelled: true });
+  assert.deepEqual(pi.emits, pair);
+  const next = ask('script/1');
+  await settled();
+  assert.equal(mounts.length, 2);
+  previous(response(asked[0]!.question.question, 'option', 'B'));
+  assert.deepEqual(pi.emits, [...pair, pair[0]]);
+  assert.deepEqual(records(), []);
+  reply('option', 'A (рекомендую)');
+  assert.deepEqual((await next).details, { answer: 'A', custom: false });
+  assert.deepEqual(pi.emits, [...pair, ...pair]);
+  assert.equal(records().length, 1);
+});
+
+test('mypi_ask: session change closes a question and refuses its late answer', async () => {
+  const { pi, ask, asked, reply, records, mounts } = await installedAsk();
+  const stale = ask('stale');
+  await settled();
+  assert.equal(asked.at(-1)?.call, 'stale');
+  const previous = mounts.at(-1)!;
+  pi.state.id = 's2';
+  pi.state.key = 'MP-13';
+  await pi.start('new');
+  const result = await stale;
+  assert.deepEqual(result.details, { answer: null, cancelled: true });
+  assert.equal(result.terminate, undefined);
+  previous(response('Q?\n\nDetails.', 'option', 'B'));
+  assert.deepEqual(records(), []);
+  const next = ask('new');
+  await settled();
+  reply('option', 'B');
+  assert.deepEqual((await next).details, { answer: 'B', custom: false });
+  const args = records()[0]?.[1] as string[];
+  assert.deepEqual(JSON.parse(args[6]!), { by: 'engineer', question: 'Q?\n\nDetails.', options: ['A', 'B'], chosen: 'B', session: 's2', call: 'mypi_ask:new' });
+  assert.deepEqual(args.slice(7), ['-s', 'task:MP-13']);
+  assert.deepEqual(pi.emits, [...pair, ...pair]);
+});
+
+test('mypi_ask: missing dependency and concurrent registration are distinct and fail closed', async () => {
+  for (const reason of ['startup', 'reload']) {
+    const { pi, ask, asked, checks, records } = await installedAsk(new Error('RPIV: cannot load the published package'));
+    await pi.start(reason);
+    assert.deepEqual(pi.toolRegistrations, ['mypi_ask']);
+    const missing = await ask('missing');
+    assert.equal(missing.isError, true);
+    assert.equal(missing.details.error, 'rpiv-unavailable');
+    assert.match(missing.details.message, /published package/);
+    assert.deepEqual([...pi.commands.keys()], ['open', 'inbox', 'flow', 'epic', 'grill']);
+    pi.otherTools.push({ name: 'ask_user_question', exposure: 'model-only' });
+    const conflict = await ask('conflict');
+    assert.equal(conflict.isError, true);
+    assert.equal(conflict.details.error, 'rpiv-conflict');
+    assert.match(conflict.details.message, /ask_user_question/);
+    const loadout = { declared: [{ name: 'mypi_ask' }, { name: 'ask_user_question' }, { name: 'read' }] };
+    assert.deepEqual(pi.tools.get('mypi_ask').prepareLoadout(loadout), { hiddenDeclarations: ['ask_user_question'] });
+    assert.deepEqual(await pi.handlers.get('tool_call')?.({ toolName: 'ask_user_question' }, pi.ctx),
+      { block: true, reason: conflict.details.message });
+    assert.deepEqual(pi.emits, []);
+    assert.deepEqual([...asked, ...checks(), ...records()], []);
+  }
+});
 
 test('pi extension registers mypi MCP with the session id and loads warmup into every turn', async () => {
   const pi = stub();
   install(pi.api, root, serve, undefined);
   assert.equal(pi.servers.length, 0);
   assert.deepEqual(pi.calls, []);
-  assert.deepEqual([...pi.handlers.keys()].sort(), ['agent_before_settle', 'agent_end', 'agent_settled', 'agent_start', 'before_agent_start', 'input', 'session_shutdown', 'session_start', 'ui_prompt_start']);
+  assert.deepEqual([...pi.handlers.keys()].sort(), ['agent_before_settle', 'agent_end', 'agent_settled', 'agent_start', 'before_agent_start', 'input', 'session_shutdown', 'session_start', 'tool_call', 'ui_prompt_start']);
   assert.deepEqual([...pi.commands.keys()], ['open', 'inbox', 'flow', 'epic', 'grill']);
   assert.deepEqual([...pi.tools.keys()], ['mypi_ask']);
   assert.deepEqual(await pi.turn(), {});
@@ -454,85 +1164,6 @@ test('pi extension records the turn on every settle with the previous since', as
   assert.deepEqual(records(keyless.calls), []);
 });
 
-test('pi extension mypi_ask records the engineer\'s answer as a decision', async () => {
-  const pi = stub();
-  install(pi.api, root, serve, undefined);
-  pi.state.key = 'MP-12';
-  await pi.start('startup');
-  const registration = pi.state.result;
-  pi.state.result = (command, args) => args[1] === 'ask' ? { code: 0, killed: false, stdout: '{"ask":true}\n', stderr: '' } : registration(command, args);
-  const tool = pi.tools.get('mypi_ask');
-  const ask = async (answers: (string | undefined)[]) => {
-    const ctx = { hasUI: true, ui: { async select() { return answers.shift(); }, async input() { return answers.shift(); } } };
-    const before = pi.calls.length;
-    const result = await tool.execute('call-1', { question: 'Q?\n\nWhy.', options: ['A', 'B'] }, new AbortController().signal, undefined, ctx);
-    return { result, calls: pi.calls.slice(before) };
-  };
-  const askCheck = ['node', [cli, 'ask', 'check', '--agent', 'pi', '--native-id', 's1', '--call', 'call-1', '--question', 'Q?\n\nWhy.', '--options', '["A","B"]'],
-    { cwd: root, timeout: 20000 }];
-  const decision = (chosen: string) => ['node', [cli, 'journal', 'add', '--kind', 'decision', '--data',
-    JSON.stringify({ by: 'engineer', question: 'Q?\n\nWhy.', options: ['A', 'B'], chosen, session: 's1' }), '-s', 'task:MP-12'], { cwd: root, timeout: 5000 }];
-  const own = 'Своё решение целиком: ' + 'слово '.repeat(200).trim();
-  const typed = await ask(['Своё слово', own]);
-  assert.deepEqual(typed.result.details, { answer: own, custom: true });
-  assert.deepEqual(typed.calls, [askCheck, decision(own)]);
-  assert.deepEqual((await ask(['B'])).calls, [askCheck, decision('B')]);
-  const explained = await ask(['Не понимаю вопрос — поясни']);
-  assert.deepEqual(explained.result.details, { answer: null, explain: true });
-  assert.deepEqual(explained.calls, [askCheck]);
-  assert.deepEqual((await ask([undefined])).calls, []);
-  pi.state.result = () => { throw new Error('spawn node ENOENT'); };
-  assert.deepEqual((await ask(['A (рекомендую)'])).result.details, { answer: 'A', custom: false });
-});
-
-test('pi extension mypi_ask returns a noise question without asking and asks when the check fails', async () => {
-  const pi = stub();
-  install(pi.api, root, serve, undefined);
-  pi.state.key = 'MP-12';
-  await pi.start('startup');
-  const registration = pi.state.result;
-  let check = { code: 0, killed: false, stdout: '{"ask":false,"chosen":"A","reason":"r"}\n', stderr: '' };
-  pi.state.result = (command, args) => args[1] === 'ask' ? check : registration(command, args);
-  const tool = pi.tools.get('mypi_ask');
-  const shown: string[] = [];
-  const ctx = { hasUI: true, ui: { async select() { shown.push('select'); return 'B'; }, async input() { shown.push('input'); return undefined; },
-    async custom() { shown.push('custom'); return 'B'; } } };
-  const emitted = pi.emits.length;
-  const before = pi.calls.length;
-  const result = await tool.execute('call-2', { question: 'Go on?', options: ['A', 'B'] }, new AbortController().signal, undefined, ctx);
-  assert.deepEqual(result.details, { answer: 'A', custom: false, decidedBy: 'question-check', reason: 'r' });
-  assert.deepEqual(shown, []);
-  assert.equal(pi.emits.length, emitted);
-  assert.deepEqual(pi.calls.slice(before).map(call => (call[1] as string[]).slice(1, 3)), [['ask', 'check']]);
-  check = { code: 1, killed: false, stdout: '', stderr: 'failed' };
-  assert.deepEqual((await tool.execute('call-3', { question: 'Go on?', options: ['A', 'B'] }, new AbortController().signal, undefined, ctx)).details,
-    { answer: 'B', custom: false });
-  assert.deepEqual(shown, ['select']);
-});
-
-test('pi extension mypi_ask shows the re-ask after «Не понимаю вопрос — поясни» without the check', async () => {
-  const pi = stub();
-  install(pi.api, root, serve, undefined);
-  pi.state.key = 'MP-12';
-  await pi.start('startup');
-  const registration = pi.state.result;
-  let check = { code: 0, killed: false, stdout: '{"ask":true}\n', stderr: '' };
-  pi.state.result = (command, args) => args[1] === 'ask' ? check : registration(command, args);
-  const tool = pi.tools.get('mypi_ask');
-  const answers = ['Не понимаю вопрос — поясни', 'B'];
-  const ctx = { hasUI: true, ui: { async select() { return answers.shift(); }, async input() { return undefined; } } };
-  const checks = async (run: () => Promise<{ details: unknown }>) => {
-    const before = pi.calls.length;
-    const result = await run();
-    return { details: result.details, checks: pi.calls.slice(before).filter(call => (call[1] as string[])[1] === 'ask').length };
-  };
-  const call = (id: string) => () => tool.execute(id, { question: 'Go on?', options: ['A', 'B'] }, new AbortController().signal, undefined, ctx);
-  assert.deepEqual(await checks(call('c1')), { details: { answer: null, explain: true }, checks: 1 });
-  check = { code: 0, killed: false, stdout: '{"ask":false,"chosen":"A","reason":"r"}\n', stderr: '' };
-  assert.deepEqual(await checks(call('c2')), { details: { answer: 'B', custom: false }, checks: 0 });
-  assert.deepEqual(await checks(call('c3')), { details: { answer: 'A', custom: false, decidedBy: 'question-check', reason: 'r' }, checks: 1 });
-});
-
 test('pi extension /open runs mypi open and notifies its result', async () => {
   const pi = stub();
   const runs: unknown[][] = [];
@@ -623,212 +1254,6 @@ test('pi extension /grill runs the grill skill', async () => {
   assert.deepEqual(pi.sent, [['/skill:grill FX-1 plan', { expandPromptTemplates: true }], ['/skill:grill', { expandPromptTemplates: true }]]);
   assert.deepEqual(pi.calls, []);
   assert.equal(pi.commands.get('grill')!.getArgumentCompletions, undefined);
-});
-
-test('pi extension mypi_ask asks one question with the recommendation first and the engineer\'s own word last', async () => {
-  const pi = stub();
-  install(pi.api, root, serve, undefined);
-  const tool = pi.tools.get('mypi_ask');
-  assert.equal(tool.label, 'mypi ask');
-  assert.equal(tool.executionMode, 'sequential');
-  assert.equal('exposure' in tool, false);
-  assert.equal(tool.parameters.properties.options.minItems, 2);
-  assert.equal(tool.parameters.properties.options.maxItems, 4);
-  assert.deepEqual(tool.parameters.required, ['question', 'options']);
-  const ask = async (answers: (string | undefined)[], hasUI = true) => {
-    const selects: unknown[][] = [], inputs: unknown[][] = [];
-    const signal = new AbortController().signal;
-    const ctx = { hasUI, ui: {
-      async select(...args: unknown[]) { selects.push(args); return answers.shift(); },
-      async input(...args: unknown[]) { inputs.push(args); return answers.shift(); },
-    } };
-    const from = pi.emits.length;
-    const result = await tool.execute('call-1', { question: 'Q?', options: ['A', 'B'] }, signal, undefined, ctx);
-    return { result, selects, inputs, signal, emits: pi.emits.slice(from) };
-  };
-  const recommended = await ask(['A (рекомендую)']);
-  assert.deepEqual(recommended.result.details, { answer: 'A', custom: false });
-  assert.equal(recommended.result.content[0].text, JSON.stringify({ answer: 'A', custom: false }));
-  assert.equal(recommended.result.isError, undefined);
-  assert.deepEqual(recommended.selects, [['Q?', ['A (рекомендую)', 'B', 'Не понимаю вопрос — поясни', 'Своё слово'], { signal: recommended.signal }]]);
-  assert.deepEqual(recommended.inputs, []);
-  assert.deepEqual(recommended.emits, pair);
-  const b = await ask(['B']);
-  assert.deepEqual(b.result.details, { answer: 'B', custom: false });
-  assert.deepEqual(b.emits, pair);
-  const explain = await ask(['Не понимаю вопрос — поясни']);
-  assert.deepEqual(explain.result.details, { answer: null, explain: true });
-  assert.equal(explain.result.content[0].text, JSON.stringify({ answer: null, explain: true }));
-  assert.equal(explain.result.isError, undefined);
-  assert.deepEqual(explain.inputs, []);
-  assert.deepEqual(explain.emits, pair);
-  const own = await ask(['Своё слово', ' текст ']);
-  assert.deepEqual(own.result.details, { answer: 'текст', custom: true });
-  assert.deepEqual(own.inputs, [['Своё слово:', undefined, { signal: own.signal }]]);
-  assert.deepEqual(own.emits, pair);
-  const escape = await ask([undefined]);
-  assert.deepEqual(escape.result.details, { answer: null, cancelled: true });
-  assert.equal(escape.result.content[0].text, JSON.stringify({ answer: null, cancelled: true }));
-  assert.equal(escape.result.isError, undefined);
-  assert.deepEqual(escape.inputs, []);
-  assert.deepEqual(escape.emits, pair);
-  const inputEscape = await ask(['Своё слово', undefined]);
-  assert.deepEqual(inputEscape.result.details, { answer: null, cancelled: true });
-  assert.deepEqual(inputEscape.emits, pair);
-  const blank = await ask(['Своё слово', '  ']);
-  assert.deepEqual(blank.result.details, { answer: null, cancelled: true });
-  assert.deepEqual(blank.emits, pair);
-  const headless = await ask(['A (рекомендую)'], false);
-  assert.equal(headless.result.isError, true);
-  assert.deepEqual(headless.result.details, { answer: null, error: 'no-ui' });
-  assert.deepEqual(headless.selects, []);
-  assert.deepEqual(headless.emits, []);
-  const from = pi.emits.length;
-  let during: unknown[][] = [];
-  const throwing = { hasUI: true, ui: {
-    async select() { during = pi.emits.slice(from); throw new Error('boom'); },
-    async input() { return undefined; },
-  } };
-  await assert.rejects(tool.execute('call-1', { question: 'Q?', options: ['A', 'B'] }, new AbortController().signal, undefined, throwing), /boom/);
-  assert.deepEqual(during, [pair[0]]);
-  assert.deepEqual(pi.emits.slice(from), pair);
-});
-
-test('pi extension mypi_ask in the TUI draws its own screen: paragraphs, options and hint always visible, scrolling question', async () => {
-  const wrapped = wrapQuestion('Первый абзац.\n\nВторой абзац длиннее ширины экрана\n' + 'x'.repeat(25) + '\n\tтаб\x1b[31m красный\n  отступ', 10);
-  assert.deepEqual(wrapped, ['Первый', 'абзац.', '', 'Второй', 'абзац', 'длиннее', 'ширины', 'экрана', 'xxxxxxxxxx', 'xxxxxxxxxx', 'xxxxx', '  таб', 'красный', '  отступ']);
-  assert.deepEqual(wrapQuestion('漢字漢字漢字 ab', 4), ['漢字', '漢字', '漢字', 'ab']);
-  for (const line of [...wrapped, ...wrapQuestion('漢字漢字漢字 ab', 4)]) assert.ok(cellWidth(line) <= 10);
-  assert.deepEqual(wrapQuestion('abc', 0), ['a', 'b', 'c']);
-  assert.equal(cellWidth('─'), 1);
-  assert.equal(cellWidth('…'), 1);
-  assert.equal(cellWidth('中'), 2);
-  assert.equal(cellWidth('🚀🟢'), 4);
-  assert.equal(cellWidth('☰'), 2);
-  assert.equal(cellWidth('䷀'), 2);
-  assert.equal(cellWidth('𝌀'), 2);
-  for (const line of wrapQuestion('🟢'.repeat(30), 40)) assert.ok(cellWidth(line) <= 40, line);
-  const pi = stub();
-  install(pi.api, root, serve, undefined);
-  const tool = pi.tools.get('mypi_ask');
-  const open = (question: string, rows = 20, columns = 40, mode = 'tui', answers: (string | undefined)[] = [], preAborted = false) => {
-    const inputs: unknown[][] = [], selects: unknown[][] = [];
-    const seen: { opts?: unknown; renders: number; customs: number; component?: any } = { renders: 0, customs: 0 };
-    const controller = new AbortController();
-    const ctx = { hasUI: true, mode, ui: {
-      custom(factory: any, opts: unknown) {
-        seen.customs++;
-        seen.opts = opts;
-        const tui = { terminal: { rows, columns }, requestRender() { seen.renders++; } };
-        return new Promise(resolve => { seen.component = factory(tui, { fg: (_color: string, text: string) => text, bold: (text: string) => text }, { matches: (data: string, id: string) => data === id }, resolve); });
-      },
-      async input(...args: unknown[]) { inputs.push(args); return answers.shift(); },
-      async select(...args: unknown[]) { if (mode === 'tui') throw new Error('select in the TUI'); selects.push(args); return answers.shift(); },
-    } };
-    if (preAborted) controller.abort();
-    const from = pi.emits.length;
-    const result = tool.execute('call-1', { question, options: ['A', 'B'] }, controller.signal, undefined, ctx);
-    const keys = (...ids: string[]) => { for (const id of ids) seen.component.handleInput(id); };
-    const emits = () => pi.emits.slice(from);
-    return { result, inputs, selects, seen, controller, keys, emits, render: () => seen.component.render(columns) as string[] };
-  };
-  const tail = ['› A (рекомендую)', '  B', '  Не понимаю вопрос — поясни', '  Своё слово', '↑↓ выбор · ←→ текст · Enter · Esc'];
-  const within = (lines: string[], rows: number) => {
-    assert.ok(lines.length <= rows);
-    for (const line of lines) assert.ok(cellWidth(line) <= 40, line);
-    assert.deepEqual(lines.slice(-5), tail);
-  };
-  const short = open('Факт один.\n\nФакт два.');
-  assert.deepEqual(short.seen.opts, { overlay: true, overlayOptions: { width: '100%', maxHeight: '100%', anchor: 'bottom-center' }, blocked: { kind: 'question', message: 'mypi_ask' } });
-  assert.equal(short.seen.component.capturesViewportInput, true);
-  const shortLines = short.render();
-  within(shortLines, 20);
-  assert.equal(shortLines[0], '─'.repeat(40));
-  assert.equal(cellWidth(shortLines[0]!), 40);
-  assert.deepEqual(shortLines.slice(1, -5), ['Факт один.', '', 'Факт два.', '']);
-  assert.deepEqual(short.emits(), [pair[0]]);
-  short.keys('tui.select.confirm');
-  assert.deepEqual((await short.result).details, { answer: 'A', custom: false });
-  assert.deepEqual(short.emits(), pair);
-  const paragraphs = Array.from({ length: 8 }, (_, index) => `Абзац ${index + 1}: факты о задаче и о том, что из них следует для выбора ответа.`);
-  const question = [...paragraphs, 'Слово' + 'о'.repeat(45), '\tс табом', '漢字の行 とても長い 漢字の行'].join('\n\n');
-  const lines = wrapQuestion(question, 40);
-  const long = open(question);
-  const first = long.render();
-  within(first, 20);
-  assert.equal(first.length, 20);
-  assert.equal(first[1], '');
-  assert.deepEqual(first.slice(2, 13), lines.slice(0, 11));
-  assert.equal(first[13], `↓ ещё ${lines.length - 11} строк`);
-  long.keys('tui.editor.cursorRight');
-  const second = long.render();
-  within(second, 20);
-  assert.equal(second[1], '↑ ещё 11 строк');
-  assert.equal(second[2], lines[11]);
-  assert.ok(long.seen.renders > 0);
-  long.keys('tui.editor.cursorRight', 'tui.editor.cursorRight', 'tui.editor.cursorRight', 'tui.editor.cursorRight', 'tui.editor.cursorRight');
-  const end = long.render();
-  within(end, 20);
-  assert.equal(end[13], '— конец вопроса —');
-  assert.deepEqual(end.slice(2, 13), lines.slice(-11));
-  long.keys('tui.editor.cursorLeft');
-  assert.deepEqual(long.render().slice(2, 13), lines.slice(lines.length - 22, lines.length - 11));
-  long.keys('tui.select.cancel');
-  const cancelled = await long.result;
-  assert.deepEqual(cancelled.details, { answer: null, cancelled: true });
-  assert.deepEqual(long.inputs, []);
-  assert.deepEqual(long.emits(), pair);
-  const paged = open(question);
-  paged.render();
-  paged.keys('tui.select.pageDown');
-  assert.equal(paged.render()[2], lines[11]);
-  paged.keys('tui.select.pageUp');
-  assert.equal(paged.render()[2], lines[0]);
-  paged.keys('tui.select.down', 'tui.select.confirm');
-  assert.deepEqual((await paged.result).details, { answer: 'B', custom: false });
-  const tiny = open(question, 8);
-  const tinyLines = tiny.render();
-  within(tinyLines, 8);
-  assert.equal(tinyLines[0], '');
-  assert.deepEqual(tinyLines.slice(1, 2), lines.slice(0, 1));
-  assert.equal(tinyLines[2], `↓ ещё ${lines.length - 1} строк`);
-  tiny.keys('tui.select.up', 'tui.select.down', 'tui.select.down', 'unknown');
-  assert.deepEqual(tiny.render().slice(-5), ['  A (рекомендую)', '› B', '  Не понимаю вопрос — поясни', '  Своё слово', tail[4]]);
-  tiny.keys('tui.select.up', 'tui.select.confirm');
-  assert.deepEqual((await tiny.result).details, { answer: 'A', custom: false });
-  for (const rows of [5, 4, 3, 1]) {
-    const cramped = open(question, rows);
-    const crampedLines = cramped.render();
-    assert.ok(crampedLines.length <= rows);
-    assert.equal(crampedLines[crampedLines.length - 1], tail[4]);
-    for (const line of crampedLines) assert.ok(cellWidth(line) <= 40, line);
-    cramped.keys('tui.select.cancel');
-    await cramped.result;
-  }
-  const own = open('Q?', 20, 40, 'tui', [' текст ']);
-  own.keys('tui.select.down', 'tui.select.down', 'tui.select.down', 'tui.select.confirm');
-  const ownResult = await own.result;
-  assert.deepEqual(ownResult.details, { answer: 'текст', custom: true });
-  assert.deepEqual(own.inputs, [['Своё слово:', undefined, { signal: own.controller.signal }]]);
-  assert.deepEqual(own.emits(), pair);
-  const explain = open('Q?');
-  explain.keys('tui.select.down', 'tui.select.down', 'tui.select.confirm');
-  assert.deepEqual((await explain.result).details, { answer: null, explain: true });
-  assert.deepEqual(explain.inputs, []);
-  assert.deepEqual(explain.emits(), pair);
-  const aborted = open('Q?');
-  aborted.controller.abort();
-  assert.deepEqual((await aborted.result).details, { answer: null, cancelled: true });
-  assert.deepEqual(aborted.emits(), pair);
-  const preAborted = open('Q?', 20, 40, 'tui', [], true);
-  assert.deepEqual((await preAborted.result).details, { answer: null, cancelled: true });
-  assert.equal(preAborted.seen.customs, 0);
-  assert.deepEqual(preAborted.emits(), pair);
-  const rpc = open('Q?', 20, 40, 'rpc', ['B']);
-  assert.deepEqual((await rpc.result).details, { answer: 'B', custom: false });
-  assert.deepEqual(rpc.selects, [['Q?', ['A (рекомендую)', 'B', 'Не понимаю вопрос — поясни', 'Своё слово'], { signal: rpc.controller.signal }]]);
-  assert.equal(rpc.seen.customs, 0);
-  assert.deepEqual(rpc.emits(), pair);
 });
 
 test('pi extension /open suggests keys of the session\'s project from the CLI', async () => {

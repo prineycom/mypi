@@ -9,7 +9,7 @@ import { archiveOperations } from './archive-operations.js';
 import type { ArchiveOperationInput, ArchiveOperationName } from './archive-operations.js';
 import type { OperationTarget, SessionOperationInput, SessionOperationName } from './session-operations.js';
 import { externalDatabasePath, trustedCheckoutPaths } from '../infrastructure/filesystem/paths.js';
-import { frozenArtifacts } from '../modules/knowledge/public.js';
+import { frozenArtifacts, recordData, recordText, redact, redactData } from '../modules/knowledge/public.js';
 import { InputError } from '../shared/errors.js';
 
 export type { OperationName, OperationTarget };
@@ -52,6 +52,21 @@ function callerOf(app: App, i: OperationInputs['task_status']): string | undefin
   } catch { return undefined; }
 }
 
+function compoundChoice(parts: unknown): string {
+  const invalid = () => { throw new InputError('Invalid mypi_ask decision parts'); };
+  if (!parts || typeof parts !== 'object' || Array.isArray(parts)) return invalid();
+  const { answer, custom, notes, multiSelect, selected } = parts as Record<string, unknown>;
+  const hasText = (value: unknown) => typeof value === 'string' && value.trim() !== '';
+  const multi = multiSelect === true;
+  if (Object.keys(parts).some(k => !['answer', 'custom', 'notes', ...(multi ? ['multiSelect', 'selected'] : [])].includes(k))
+    || ('notes' in parts && !hasText(notes))) return invalid();
+  if (multi) {
+    if (!Array.isArray(selected) || selected.length < 1 || selected.length > 4 || !selected.every(hasText)
+      || (answer !== null && !hasText(answer)) || custom !== (answer !== null)) return invalid();
+  } else if (!hasText(answer) || typeof custom !== 'boolean' || !hasText(notes)) return invalid();
+  return JSON.stringify(redactData(parts));
+}
+
 const operations = {
   project_list: (t, i) => db(t, true, app => ({ projects: app.projects.list(i.org) })),
   project_add: (t, i) => db(t, false, app => ({ project: app.projects.add(i.identity, i.code, i.checkoutPath, i.repository) })),
@@ -84,8 +99,29 @@ const operations = {
     return { saved: app.serialize(() => r.journal.append(entry)) };
   }),
   journal_record: (t, i) => records(t, (app, r) => {
-    const entry = r.journal.recordKind(resolveScope(i.scope, app.projects), i.kind, i.data);
-    return { saved: app.serialize(() => r.journal.append(entry)) };
+    const scope = resolveScope(i.scope, app.projects);
+    const { chosenParts, ...outer } = i.data;
+    const { by, session, call } = outer;
+    const marked = i.kind === 'decision' && by === 'engineer' && typeof call === 'string' && call.startsWith('mypi_ask:');
+    if (marked) {
+      if (!call.slice('mypi_ask:'.length).trim() || typeof session !== 'string' || !session.trim()) {
+        throw new InputError('Invalid mypi_ask decision identity');
+      }
+      if (redact(session) !== session || redact(call) !== call) throw new InputError('The mypi_ask decision identity cannot be recorded');
+    }
+    let entry;
+    if ('chosenParts' in i.data) {
+      if (!marked || 'chosen' in outer) throw new InputError('Invalid mypi_ask decision');
+      const chosen = compoundChoice(chosenParts);
+      const data = recordData('decision', { ...(redactData(outer) as Record<string, unknown>), chosen });
+      entry = { at: new Date().toISOString(), scope, event_type: 'decision' as const, text: recordText('decision', data), data };
+    } else entry = r.journal.recordKind(scope, i.kind, i.data);
+    return { saved: app.serialize(() => {
+      if (marked && app.journalStore.decisionRecorded(entry.data!['session'] as string, entry.data!['call'] as string)) {
+        throw new InputError('The mypi_ask decision was already recorded');
+      }
+      return r.journal.append(entry);
+    }) };
   }),
   context_guard: (t, i) => db(t, true, app => app.readSnapshot(() => ({ frozen: [...frozenArtifacts(app.journalStore)],
     fingerprints: (i.paths ?? []).flatMap(path => app.journalStore.fingerprint(path) ?? []) }))),
