@@ -74,6 +74,9 @@ const REASON_TAIL = 'Record it as «решено без вас» in the plan\'s 
 export async function askCheck(runner: SessionRunner, backend: Lookup, root: string, c: Extract<AppCommand, { name: 'ask_check' }>,
   deps: AskCheckDeps): Promise<unknown> {
   const asked = c.hook === undefined ? { ask: true } : '';
+  const markedPi = c.hook === undefined && c.agent === 'pi' && c.call?.startsWith('mypi_ask:');
+  const unconfirmed = { ask: true, error: 'journal-failed' };
+  let writing = false;
   try {
     const agent = c.hook === undefined ? c.agent : 'claude';
     const nativeId = c.hook === undefined ? c.nativeId : c.hook.nativeId;
@@ -83,7 +86,7 @@ export async function askCheck(runner: SessionRunner, backend: Lookup, root: str
       : c.hook.questions.map((q, index) => ({ ...q, call: c.hook!.call + '#' + index }));
     if (questions.length === 0 || questions.some(q => q.options.length < 2)) return asked;
     const { key } = await runner.run('session_key', { agent, nativeId });
-    if (key === null) return asked;
+    if (key === null) return markedPi ? unconfirmed : asked;
     const code = /^([A-Z]+)(?:-\d+)?$/.exec(key)?.[1];
     const project = code === undefined ? undefined
       : (await backend.run('project_list', {}) as { projects: Project[] }).projects.find(p => p.code === code);
@@ -108,13 +111,16 @@ export async function askCheck(runner: SessionRunner, backend: Lookup, root: str
       agentText: context?.agentText ?? '', question: q.question, options: q.options })));
     if (verdicts.some(verdict => verdict.ask)) return asked;
     const reasons = verdicts.map(verdict => verdict.reason);
-    const { rejected } = await runner.run('journal_turn', { agent, nativeId, entries: questions.map((q, index) => ({ kind: 'decision' as const,
+    writing = true;
+    const written = await runner.run('journal_turn', { agent, nativeId, entries: questions.map((q, index) => ({ kind: 'decision' as const,
       data: { by: 'question_check', question: q.question, options: q.options, chosen: q.options[0]!, reason: reasons[index]!, session: nativeId,
         ...(q.call === undefined ? {} : { call: q.call }) } })) });
-    if (rejected.length > 0) return asked;
+    if (markedPi && (written.key !== key || written.saved.length !== 1
+      || typeof written.saved[0] !== 'string' || !/^[1-9]\d*$/.test(written.saved[0]))) return unconfirmed;
+    if (written.rejected.length > 0) return markedPi ? unconfirmed : asked;
     if (c.hook === undefined) return { ask: false, chosen: questions[0]!.options[0]!, reason: reasons[0]! };
     const reason = 'mypi question check: not asked — noise (' + reasons.join('; ') + '). Proceed with the recommended option:\n'
       + questions.map(q => '«' + q.question + '» → «' + q.options[0] + '»').join('\n') + '\n' + REASON_TAIL;
     return JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason } }) + '\n';
-  } catch { return asked; }
+  } catch { return markedPi && writing ? unconfirmed : asked; }
 }

@@ -37,6 +37,10 @@ function askError(error: AskError, message?: string) {
   return { ...result({ answer: null, error, ...(message === undefined ? {} : { message }) }), isError: true };
 }
 
+function journalFailed() {
+  return askError('journal-failed', 'The decision was not confirmed in the journal. Check the journal before proceeding; do not retry the write blindly.');
+}
+
 export function registerAsk(pi: { registerTool(tool: AskTool): void; events: AskEvents }, binding: AskBinding): void {
   let activeCall: symbol | undefined;
   let repeat: { session: AbortSignal; options: string[] } | undefined;
@@ -79,9 +83,12 @@ export function registerAsk(pi: { registerTool(tool: AskTool): void; events: Ask
         repeat = undefined;
         const question = prepareRpiv(params);
         if (!skip && !question.multiSelect && params.requireHuman !== true) {
-          const taken = await bound.check(call, params, ctx.sessionManager?.getSessionFile(), active).catch(() => undefined);
+          let taken: AskVerdict | undefined;
+          try { taken = await bound.check(call, params, ctx.sessionManager?.getSessionFile(), active); } catch {
+            return current() ? journalFailed() : cancelled;
+          }
           if (!current()) return cancelled;
-          if (taken !== undefined && taken.chosen === params.options[0] && taken.reason.trim()) {
+          if (taken !== undefined) {
             return result({ answer: taken.chosen, custom: false, decidedBy: 'question-check', reason: taken.reason });
           }
         }
@@ -92,7 +99,7 @@ export function registerAsk(pi: { registerTool(tool: AskTool): void; events: Ask
           return result(details);
         }
         try { await bound.onAnswer(call, params, details, active); } catch {
-          return current() ? askError('journal-failed', 'The decision was not confirmed in the journal. Check the journal before proceeding; do not retry the write blindly.') : cancelled;
+          return current() ? journalFailed() : cancelled;
         }
         return current() ? result(details) : cancelled;
       } catch (error) {

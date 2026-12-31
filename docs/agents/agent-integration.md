@@ -122,13 +122,15 @@ cancellation or error; no UI or automatic decision emits none.
 Before a regular single-choice question, the tool runs `mypi ask check` with the
 original question and options, the native session id, the transcript path if
 available, and `--call mypi_ask:<tool-call-id>` (20 s). No Jev call at threshold 1.
-A failed check still shows the question; sets, human-required questions and the
-same-session re-ask after `explain:true` skip it. An automatic result returns
-`decidedBy:"question-check"` and `reason` with the unadorned recommendation, without
-showing a panel, marking a wait or writing a second decision. A confirmed engineer
-answer is written in the session's scope, once per session and call (see
-[M1-CLI](../M1-CLI.md#tasks-and-journal)). If the write is not confirmed,
-stop and inspect the journal before proceeding; do not retry blindly or approve.
+If Jev is unavailable, a valid `ask:true` verdict still shows the question. Sets,
+human-required questions and the same-session re-ask after `explain:true` skip the
+check. Only a confirmed journal write returns an automatic result with
+`decidedBy:"question-check"`, `reason` and the unadorned recommendation, without
+showing a panel or marking a wait. A confirmed engineer answer is written in the
+session's scope, once per session and call (see [M1-CLI](../M1-CLI.md#tasks-and-journal)).
+An unconfirmed write or missing or invalid CLI acknowledgement returns
+`journal-failed`, not an answer or another panel. Stop and inspect the journal
+before proceeding; do not retry blindly or approve.
 
 ### Install, diagnose or roll back the Pi question integration
 

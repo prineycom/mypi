@@ -430,31 +430,29 @@ test('mypi_ask: one live tool, Jev uses originals and both explanation paths byp
   assert.deepEqual(records(), []);
   let i = 0;
   for (const options of [['A', 'B'], ['A', 'B', 'C', 'D']]) {
-    for (const bad of [{ ask: false, chosen: 'B', reason: 'wrong choice' }, { ask: false, chosen: 'A', reason: ' ' }]) {
-      state.check = ok(bad);
-      const pending = ask(`explain-${++i}`, { options });
-      await settled();
-      reply(options.length === 2 ? 'option' : 'custom', explanation);
-      assert.deepEqual((await pending).details, { answer: null, explain: true });
-      assert.deepEqual(records(), []);
-      const before = checks().length;
-      state.check = ok({ ask: false, chosen: 'A', reason: 'noise' });
-      const repeated = ask(`repeat-${i}`, { question: 'Simpler?', options });
-      await settled();
-      assert.equal(asked.at(-1)?.call, `repeat-${i}`);
-      assert.equal(checks().length, before);
-      reply(options.length === 2 ? 'option' : 'custom', explanation);
-      assert.deepEqual((await repeated).details, { answer: null, explain: true });
-      const final = ask(`cancel-${i}`, { question: 'Simplest?', options });
-      await settled();
-      assert.equal(asked.at(-1)?.call, `cancel-${i}`);
-      const done = asked.at(-1)!;
-      assert.ok(done.question.question.startsWith('Simplest?'));
-      await pi.stop('reload');
-      assert.deepEqual((await final).details, { answer: null, cancelled: true });
-      await pi.start('reload');
-      assert.deepEqual((await ask(`after-${i}`, { options })).details, auto.details);
-    }
+    state.check = ok({ ask: true });
+    const pending = ask(`explain-${++i}`, { options });
+    await settled();
+    reply(options.length === 2 ? 'option' : 'custom', explanation);
+    assert.deepEqual((await pending).details, { answer: null, explain: true });
+    assert.deepEqual(records(), []);
+    const before = checks().length;
+    state.check = ok({ ask: false, chosen: 'A', reason: 'noise' });
+    const repeated = ask(`repeat-${i}`, { question: 'Simpler?', options });
+    await settled();
+    assert.equal(asked.at(-1)?.call, `repeat-${i}`);
+    assert.equal(checks().length, before);
+    reply(options.length === 2 ? 'option' : 'custom', explanation);
+    assert.deepEqual((await repeated).details, { answer: null, explain: true });
+    const final = ask(`cancel-${i}`, { question: 'Simplest?', options });
+    await settled();
+    assert.equal(asked.at(-1)?.call, `cancel-${i}`);
+    const done = asked.at(-1)!;
+    assert.ok(done.question.question.startsWith('Simplest?'));
+    await pi.stop('reload');
+    assert.deepEqual((await final).details, { answer: null, cancelled: true });
+    await pi.start('reload');
+    assert.deepEqual((await ask(`after-${i}`, { options })).details, auto.details);
   }
   assert.ok(pi.emits.every((event, index) => JSON.stringify(event) === JSON.stringify(pair[index % 2])));
   const before = checks().length;
@@ -487,7 +485,7 @@ test('mypi_ask: exact confirmed answer, approval provenance and one scoped journ
   args = records()[1]?.[1] as string[];
   assert.equal(JSON.parse(args[6]!).chosen, 'Одобрить');
   assert.deepEqual(checks(), []);
-  state.check = { code: 1, stdout: '', stderr: 'check unavailable' };
+  state.check = ok({ ask: true });
   state.write = ok({});
   const uncertain = ask('uncertain');
   await settled();
@@ -499,6 +497,33 @@ test('mypi_ask: exact confirmed answer, approval provenance and one scoped journ
   assert.equal(denied.details.error, 'journal-failed');
   assert.equal(records().length, 3);
   assert.deepEqual(pi.emits, [...pair, ...pair, ...pair]);
+});
+
+test('mypi_ask: an unconfirmed automatic write cannot return a decision or open the panel', async () => {
+  const { pi, ask, asked, reply, checks, records, state, ok } = await installedAsk();
+  for (const check of [
+    ok({ ask: true, error: 'journal-failed' }),
+    { code: 1, stdout: '', stderr: 'no acknowledgement' },
+    { ...ok({ ask: false, chosen: 'A', reason: 'noise' }), killed: true },
+    { code: 0, stdout: '{', stderr: '' },
+    ok({ ask: false, chosen: 'B', reason: 'wrong choice' }),
+    ok({ ask: false, chosen: 'A', reason: ' ' }),
+  ]) {
+    state.check = check;
+    const before = asked.length;
+    const pending = ask('replay');
+    await settled();
+    if (asked.length > before) reply('option', 'B');
+    const result = await pending;
+    assert.equal(result.isError, true);
+    assert.equal(result.terminate, undefined);
+    assert.deepEqual(result.details, { answer: null, error: 'journal-failed',
+      message: 'The decision was not confirmed in the journal. Check the journal before proceeding; do not retry the write blindly.' });
+    assert.equal(asked.length, 0);
+    assert.deepEqual(pi.emits, []);
+    assert.deepEqual(records(), []);
+  }
+  assert.equal(checks().length, 6);
 });
 
 test('mypi_ask: cancelling a flow question after an answer leaves the stop follow-up available', async () => {

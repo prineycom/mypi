@@ -146,9 +146,13 @@ the options, the first option as `chosen`, the reason, the session and the call;
 `--hook` prints a PreToolUse `deny` whose reason names the taken options and tells the
 agent to go on with them and list them as «решено без вас» or «принято без вас», and the
 other form prints `{"ask":false,"chosen":…,"reason":…}`. Otherwise `--hook` prints
-nothing and the other form `{"ask":true}`. Any failure — Jev, the network, a timeout, a
-bad answer, a rejected journal write — asks: nothing is journaled, the hook prints
-nothing and exits 0. The key is never printed, logged or stored.
+nothing and the other form `{"ask":true}`. A Jev failure asks. For the Pi
+`mypi_ask:` call key, an automatic verdict requires one confirmed decision in the
+resolved session scope. A skipped duplicate, missing binding or unconfirmed journal
+write returns `{"ask":true,"error":"journal-failed"}` instead. `mypi_ask` also
+stops on a missing or invalid CLI acknowledgement: do not ask or write again before
+checking the journal. The Claude hook and unmarked calls retain the existing fallback
+on rejected writes. The OpenRouter key is never printed, logged or stored.
 
 `project flow MP` (or `org/project`) prints the project's branch flow from
 `home/projects/<org>/<project>/flow.json`:

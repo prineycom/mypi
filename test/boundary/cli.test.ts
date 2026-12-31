@@ -7,6 +7,8 @@ import { hostname, tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { openDatabase } from '../../src/infrastructure/database/database.js';
 import { resolveStatePath } from '../../src/app/create-app.js';
+import { localBackend, sessionRunner } from '../../src/app/backend.js';
+import { askCheck } from '../../src/app/question-check.js';
 import { run as runInProcess } from '../../src/cli/run.js';
 import { parseCommand } from '../../src/cli/command.js';
 import { fromWork, toolsPath, systemPath } from '../support/work.js';
@@ -499,6 +501,29 @@ test('real CLI journal add --kind writes a typed record and journal read --type 
   assert.doesNotMatch(JSON.stringify(stored), /synthetic-secret|outer-synthetic/);
   assert.equal(stored.find(e => e.data['session'] === 's2')?.data['chosen'], literal);
   assert.equal(stored.find(e => e.data['session'] === undefined)?.data['chosen'], 'B');
+  const home = join(root, 'home');
+  writeFileSync(join(home, 'projects', 'one', 'project', 'flow.json'), '{"questionCheckThreshold":0.7}');
+  const backend = localBackend(resolveStatePath(env, dir), home);
+  const runner = sessionRunner(backend);
+  const nativeId = 'replay';
+  assert.deepEqual(await runner.run('session_save', { agent: 'pi', nativeId, device: runner.device, candidateKey: 'MP-1', fork: false,
+    otherLive: [], own: [] }), { key: 'MP-1', registered: true });
+  const question = 'Continue?', options = ['A', 'B'], call = 'mypi_ask:replay';
+  await writeDecision({ by: 'engineer', question, options, session: nativeId, call, chosen: 'B' });
+  const beforeReplay = await decisions('task:MP-1');
+  const check = (call: string, id = nativeId) => askCheck(runner, backend, home, { name: 'ask_check', agent: 'pi', nativeId: id, question, options, call }, {
+    apiKey: () => 'fake-key', readFile: () => undefined,
+    fetch: async () => Response.json({ answers: { continue: { noul: 0.95 }, product_fork: { noul: 0.05 } } }),
+  });
+  const reason = 'jev: continue 0.95 > t 0.7; product_fork 0.05 ≤ 0.3';
+  const fresh = 'mypi_ask:fresh';
+  assert.deepEqual(await check(fresh), { ask: false, chosen: 'A', reason });
+  assert.deepEqual(await check(call), { ask: true, error: 'journal-failed' });
+  assert.deepEqual(await check('mypi_ask:unbound', 'missing'), { ask: true, error: 'journal-failed' });
+  const afterReplay = await decisions('task:MP-1');
+  assert.deepEqual(afterReplay.filter(e => e.data['call'] !== fresh), beforeReplay);
+  assert.deepEqual(afterReplay.filter(e => e.data['call'] === fresh).map(e => e.data),
+    [{ by: 'question_check', question, options, session: nativeId, call: fresh, chosen: 'A', reason }]);
   for (const args of [['--kind', 'milestone', '--data', '[1]'], ['--kind', 'bogus', '--data', '{}'], ['text', '--kind', 'milestone', '--data', '{"what":"x"}']]) {
     const refused = run(['journal', 'add', ...args, '-s', 'task:MP-1']);
     assert.equal(refused.status, 1, args.join(' '));
