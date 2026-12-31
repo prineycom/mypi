@@ -303,9 +303,14 @@ test('RPIV RPC: exact returned list rows, typed input, cancel and explanation', 
     const result = await askRpiv(tool, 'rpc', prepareRpiv({ question: 'Q?', options, ...flags }), options, signal, undefined, {
       mode: 'rpc', hasUI: true, ui: {
         select: async (_title, rows, opts) => { assert.equal(opts?.signal, signal); return choices.shift()!(rows); },
-        input: async (_title, _placeholder, opts) => { assert.equal(opts?.signal, signal); return values.shift(); },
+        input: async (_title, _placeholder, opts) => {
+          assert.equal(opts?.signal, signal);
+          assert.ok(values.length > 0, 'unexpected RPC input prompt');
+          return values.shift();
+        },
       },
     }, () => true, pi.events);
+    assert.deepEqual(values, []);
     assert.deepEqual(pi.emits, pair);
     return result;
   };
@@ -313,6 +318,7 @@ test('RPIV RPC: exact returned list rows, typed input, cancel and explanation', 
   const notes = (rows: string[]) => rows.find(row => row === 'Заметки:');
   const submit = (rows: string[]) => rows.find(row => row === 'Отправить ответы');
   assert.deepEqual(await run([r => r[0]], [], { requireHuman: true }), { answer: 'Одобрить', custom: false });
+  assert.deepEqual(await run([r => r[1]], [], { requireHuman: true }), { answer: 'Стоп', custom: false });
   for (const text of ['1', 'Одобрить', '  своё\nслово  ']) {
     assert.deepEqual(await run([own], [text], { requireHuman: true }), { answer: text, custom: true });
   }
@@ -433,10 +439,14 @@ test('mypi_ask: only the stock panel, with no legacy path when RPIV is unavailab
   await settled();
   assert.deepEqual(ready.asked.map(entry => entry.call), ['throws', 'confirm']);
   assert.equal(ready.mounts.length, 1);
+  assert.deepEqual(ready.pi.emits, [...pair, pair[0]]);
+  assert.deepEqual(ready.records(), []);
   ready.reply('option', 'A (рекомендую)');
   const confirmed = await pending;
-  assert.deepEqual(confirmed.details, { answer: 'A', custom: false });
-  assert.deepEqual(JSON.parse(confirmed.content[0].text), confirmed.details);
+  const expected = { answer: 'A', custom: false };
+  assert.deepEqual(confirmed.details, expected);
+  assert.deepEqual(confirmed.content, [{ type: 'text', text: JSON.stringify(expected) }]);
+  assert.equal(confirmed.isError, undefined);
   assert.deepEqual(ready.pi.emits, [...pair, ...pair]);
   assert.equal(ready.records().length, 1);
 });
@@ -456,22 +466,34 @@ test('mypi_ask: one live tool, Jev uses originals and both explanation paths byp
   assert.equal(asked.length, 0);
   assert.deepEqual(pi.emits, []);
   assert.deepEqual(records(), []);
+  const explaining = { answer: null, explain: true };
   let i = 0;
   for (const options of [['A', 'B'], ['A', 'B', 'C', 'D']]) {
     state.check = ok({ ask: true });
+    const events: number = pi.emits.length;
+    const before = checks().length;
     const pending = ask(`explain-${++i}`, { options });
     await settled();
+    assert.deepEqual(pi.emits.slice(events), [pair[0]]);
     reply(options.length === 2 ? 'option' : 'custom', explanation);
-    assert.deepEqual((await pending).details, { answer: null, explain: true });
+    const explained = await pending;
+    assert.deepEqual(explained.details, explaining);
+    assert.deepEqual(explained.content, [{ type: 'text', text: JSON.stringify(explaining) }]);
+    assert.equal(explained.isError, undefined);
+    assert.deepEqual(pi.emits.slice(events), pair);
     assert.deepEqual(records(), []);
-    const before = checks().length;
+    assert.equal(checks().length, before + 1);
     state.check = ok({ ask: false, chosen: 'A', reason: 'noise' });
     const repeated = ask(`repeat-${i}`, { question: 'Simpler?', options });
     await settled();
     assert.equal(asked.at(-1)?.call, `repeat-${i}`);
-    assert.equal(checks().length, before);
+    assert.equal(checks().length, before + 1);
     reply(options.length === 2 ? 'option' : 'custom', explanation);
-    assert.deepEqual((await repeated).details, { answer: null, explain: true });
+    const reExplained = await repeated;
+    assert.deepEqual(reExplained.details, explaining);
+    assert.deepEqual(reExplained.content, [{ type: 'text', text: JSON.stringify(explaining) }]);
+    assert.equal(reExplained.isError, undefined);
+    assert.deepEqual(pi.emits.slice(events), [...pair, ...pair]);
     const final = ask(`cancel-${i}`, { question: 'Simplest?', options });
     await settled();
     assert.equal(asked.at(-1)?.call, `cancel-${i}`);
@@ -481,8 +503,8 @@ test('mypi_ask: one live tool, Jev uses originals and both explanation paths byp
     assert.deepEqual((await final).details, { answer: null, cancelled: true });
     await pi.start('reload');
     assert.deepEqual((await ask(`after-${i}`, { options })).details, auto.details);
+    assert.deepEqual(pi.emits.slice(events), [...pair, ...pair, ...pair]);
   }
-  assert.ok(pi.emits.every((event, index) => JSON.stringify(event) === JSON.stringify(pair[index % 2])));
   const before = checks().length;
   const panels = asked.length, mounted = mounts.length, events = pi.emits.length;
   const headless = await ask('headless', {}, undefined, false);
@@ -573,18 +595,23 @@ test('mypi_ask: exact confirmed answer, approval provenance and one scoped journ
   assert.deepEqual(checks(), []);
   state.check = ok({ ask: true });
   const longText = '  Своё решение целиком:\n\n' + 'слово '.repeat(200) + '\n  Последняя строка.  ';
-  const beforeCustom = records().length;
+  pi.state.file = undefined;
+  const beforeCustom = pi.calls.length;
   const custom = ask('long-custom');
   await settled();
   reply('custom', longText);
   const typed = await custom;
   assert.deepEqual(typed.details, { answer: longText, custom: true });
   assert.deepEqual(JSON.parse(typed.content[0].text), typed.details);
-  const writes = records().slice(beforeCustom);
-  assert.equal(writes.length, 1);
-  args = writes[0]![1] as string[];
-  assert.deepEqual(JSON.parse(args[6]!), { by: 'engineer', question: 'Q?\n\nDetails.', options: ['A', 'B'], chosen: longText, session: 's1', call: 'mypi_ask:long-custom' });
-  assert.deepEqual(args.slice(7), ['-s', 'task:MP-12']);
+  const signal = (checks()[0]?.[2] as { signal?: AbortSignal })?.signal;
+  assert.ok(signal instanceof AbortSignal);
+  assert.deepEqual(pi.calls.slice(beforeCustom), [
+    ['node', [cli, 'ask', 'check', '--agent', 'pi', '--native-id', 's1', '--call', 'mypi_ask:long-custom', '--question=Q?\n\nDetails.',
+      '--options', '["A","B"]'], { cwd: root, timeout: 20000, signal }],
+    ['node', [cli, 'journal', 'add', '--kind', 'decision', '--data',
+      JSON.stringify({ by: 'engineer', question: 'Q?\n\nDetails.', options: ['A', 'B'], chosen: longText, session: 's1', call: 'mypi_ask:long-custom' }),
+      '-s', 'task:MP-12'], { cwd: root, timeout: 5000, signal }],
+  ]);
   state.write = ok({});
   const uncertain = ask('uncertain');
   await settled();
@@ -641,8 +668,10 @@ test('mypi_ask: cancelling a flow question after an answer leaves the stop follo
   assert.equal(mounts.length, 2);
   mounts[1]!(rpivCancelled);
   const stopped = await next;
-  assert.deepEqual(stopped.details, { answer: null, cancelled: true });
-  assert.deepEqual(JSON.parse(stopped.content[0].text), stopped.details);
+  const cancelled = { answer: null, cancelled: true };
+  assert.deepEqual(stopped.details, cancelled);
+  assert.deepEqual(stopped.content, [{ type: 'text', text: JSON.stringify(cancelled) }]);
+  assert.equal(stopped.isError, undefined);
   assert.equal(stopped.terminate, undefined);
   assert.deepEqual(records(), written);
   assert.deepEqual(pi.emits, [...pair, ...pair]);
