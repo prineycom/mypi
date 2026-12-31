@@ -442,7 +442,7 @@ test('mypi_ask: only the stock panel, with no legacy path when RPIV is unavailab
 });
 
 test('mypi_ask: one live tool, Jev uses originals and both explanation paths bypass once', async () => {
-  const { pi, ask, asked, reply, checks, records, state, ok } = await installedAsk();
+  const { pi, ask, asked, mounts, reply, checks, records, state, ok } = await installedAsk();
   assert.deepEqual(pi.toolRegistrations, ['mypi_ask']);
   assert.deepEqual(pi.busSubscriptions, []);
   assert.deepEqual((await pi.options()).toolGuidelines, { codemode: [CODEMODE_GUIDELINE] });
@@ -484,7 +484,13 @@ test('mypi_ask: one live tool, Jev uses originals and both explanation paths byp
   }
   assert.ok(pi.emits.every((event, index) => JSON.stringify(event) === JSON.stringify(pair[index % 2])));
   const before = checks().length;
-  assert.deepEqual((await ask('headless', {}, undefined, false)).details, { answer: null, error: 'no-ui' });
+  const panels = asked.length, mounted = mounts.length, events = pi.emits.length;
+  const headless = await ask('headless', {}, undefined, false);
+  assert.equal(headless.isError, true);
+  assert.deepEqual(headless.details, { answer: null, error: 'no-ui' });
+  assert.equal(asked.length, panels);
+  assert.equal(mounts.length, mounted);
+  assert.deepEqual(pi.emits.slice(events), []);
   assert.equal(checks().length, before);
   assert.deepEqual(records(), []);
 });
@@ -554,6 +560,19 @@ test('mypi_ask: exact confirmed answer, approval provenance and one scoped journ
   assert.equal(JSON.parse(args[6]!).chosen, 'Одобрить');
   assert.deepEqual(checks(), []);
   state.check = ok({ ask: true });
+  const longText = '  Своё решение целиком:\n\n' + 'слово '.repeat(200) + '\n  Последняя строка.  ';
+  const beforeCustom = records().length;
+  const custom = ask('long-custom');
+  await settled();
+  reply('custom', longText);
+  const typed = await custom;
+  assert.deepEqual(typed.details, { answer: longText, custom: true });
+  assert.deepEqual(JSON.parse(typed.content[0].text), typed.details);
+  const writes = records().slice(beforeCustom);
+  assert.equal(writes.length, 1);
+  args = writes[0]![1] as string[];
+  assert.deepEqual(JSON.parse(args[6]!), { by: 'engineer', question: 'Q?\n\nDetails.', options: ['A', 'B'], chosen: longText, session: 's1', call: 'mypi_ask:long-custom' });
+  assert.deepEqual(args.slice(7), ['-s', 'task:MP-12']);
   state.write = ok({});
   const uncertain = ask('uncertain');
   await settled();
@@ -563,8 +582,8 @@ test('mypi_ask: exact confirmed answer, approval provenance and one scoped journ
   assert.equal(denied.terminate, undefined);
   assert.equal(denied.details.answer, null);
   assert.equal(denied.details.error, 'journal-failed');
-  assert.equal(records().length, 3);
-  assert.deepEqual(pi.emits, [...pair, ...pair, ...pair]);
+  assert.equal(records().length, 4);
+  assert.deepEqual(pi.emits, [...pair, ...pair, ...pair, ...pair]);
 });
 
 test('mypi_ask: an unconfirmed automatic write cannot return a decision or open the panel', async () => {
