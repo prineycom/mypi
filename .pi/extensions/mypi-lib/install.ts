@@ -1,8 +1,8 @@
 import { chmodSync, existsSync, mkdirSync, rmSync, statSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { registerAsk, RPIV_CONFLICT } from './ask.js';
-import type { AskEvents, AskTool } from './ask.js';
-import type { RpivTool } from './rpiv.js';
+import type { AskTool } from './ask.js';
+import type { AskEvents, RpivTool } from './rpiv.js';
 import { completionSource, openCompletions, scopeCodes } from './open-completions.js';
 import type { CompletionItem, OpenCatalog } from './open-completions.js';
 
@@ -70,7 +70,7 @@ function scopeReference(key: string): string {
 }
 
 export function install(pi: ExtensionAPI, root: string, serve: ServeEvents, runtime: string | undefined, pid = process.pid,
-  runCli: RunCli = unavailable, now: () => number = Date.now, rpiv?: RpivTool | Error): void {
+  runCli: RunCli = unavailable, now: () => number = Date.now, rpiv: RpivTool | Error = new Error('RPIV: no question definition was loaded')): void {
   const server = join(root, 'dist/src/mcp/main.js');
   const cli = join(root, 'dist/src/cli/main.js');
   if (!existsSync(server) || !existsSync(cli)) throw new Error('mypi is not built. Run mise exec -- pnpm build in the engine checkout.');
@@ -94,7 +94,7 @@ export function install(pi: ExtensionAPI, root: string, serve: ServeEvents, runt
   let askSession: { id: string; signal: AbortSignal; key: string } | undefined;
   let askLifetime: AbortController | undefined;
   const conflict = () => pi.getAllTools().some(tool => tool.name === 'ask_user_question');
-  if (rpiv !== undefined) pi.on('tool_call', async event => event.toolName === 'ask_user_question' ? { block: true, reason: RPIV_CONFLICT } : undefined);
+  pi.on('tool_call', async event => event.toolName === 'ask_user_question' ? { block: true, reason: RPIV_CONFLICT } : undefined);
   const catalog = completionSource(async () => {
     try {
       const [projects, tasks] = await Promise.all([
@@ -144,7 +144,7 @@ export function install(pi: ExtensionAPI, root: string, serve: ServeEvents, runt
     const session = ctx.sessionManager.getSessionId();
     askLifetime?.abort();
     askSession = undefined;
-    const lifetime = rpiv === undefined ? undefined : new AbortController();
+    const lifetime = new AbortController();
     askLifetime = lifetime;
     if (registered !== session) {
       if (registered !== undefined) pi.unregisterMcpServer('mypi');
@@ -157,9 +157,9 @@ export function install(pi: ExtensionAPI, root: string, serve: ServeEvents, runt
     }
     const fork = event.reason === 'startup' && Boolean(ctx.sessionManager.getHeader()?.parentSession);
     const registration = await register(ctx, session, fork);
-    if (lifetime !== undefined && (lifetime.signal.aborted || ctx.sessionManager.getSessionId() !== session)) return;
+    if (lifetime.signal.aborted || ctx.sessionManager.getSessionId() !== session) return;
     key = registration;
-    if (key !== undefined && lifetime !== undefined) askSession = { id: session, key, signal: lifetime.signal };
+    if (key !== undefined) askSession = { id: session, key, signal: lifetime.signal };
     if (loaded !== session) {
       context = '';
       let text: string;
@@ -354,20 +354,15 @@ export function install(pi: ExtensionAPI, root: string, serve: ServeEvents, runt
       pi.sendUserMessage(('/skill:grill ' + args.trim()).trim(), { expandPromptTemplates: true });
     },
   });
-  const check = async (id: string, call: string, question: string, options: string[], file?: string, signal?: AbortSignal) => {
+  const check = async (id: string, call: string, question: string, options: string[], file: string | undefined, signal: AbortSignal) => {
     const result = await pi.exec('node', [cli, 'ask', 'check', '--agent', 'pi', '--native-id', id, '--call', call, '--question', question,
-      '--options', JSON.stringify(options), ...(file ? ['--file', file] : [])], { cwd: root, timeout: 20000, ...(signal === undefined ? {} : { signal }) });
+      '--options', JSON.stringify(options), ...(file ? ['--file', file] : [])], { cwd: root, timeout: 20000, signal });
     if (result.code !== 0 || result.killed) return undefined;
     const verdict = JSON.parse(result.stdout) as { ask?: unknown; chosen?: unknown; reason?: unknown };
     return verdict.ask === false && typeof verdict.chosen === 'string' && typeof verdict.reason === 'string'
       ? { chosen: verdict.chosen, reason: verdict.reason } : undefined;
   };
-  registerAsk(pi, async d => {
-    if (key === undefined || registered === undefined) return;
-    await pi.exec('node', [cli, 'journal', 'add', '--kind', 'decision', '--data', JSON.stringify({ by: 'engineer', question: d.question, options: d.options,
-      chosen: d.answer, session: registered }), '-s', scopeReference(key)], { cwd: root, timeout: 5000 });
-  }, ({ toolCallId, question, options, file }) => registered === undefined ? undefined : check(registered, toolCallId, question, options, file),
-  rpiv === undefined ? undefined : {
+  registerAsk(pi, {
     tool: rpiv,
     conflict,
     bind(ctx) {

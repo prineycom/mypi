@@ -10,11 +10,9 @@ import type { RpivTool } from './mypi-lib/rpiv.js';
 
 export default async function mypi(pi: ExtensionAPI): Promise<void> {
   const pkg = '@juicesharp/rpiv-ask-user-question';
-  let rpiv: RpivTool | Error | undefined;
-  if (process.env['MYPI_ASK_RPIV_PROBE'] === '1') {
-    try { rpiv = await composeRpiv((await import(pkg)).default); } catch (error) {
-      rpiv = new Error(`RPIV: cannot load ${pkg}: ${error instanceof Error ? error.message : String(error)}`);
-    }
+  let rpiv: RpivTool | Error;
+  try { rpiv = await composeRpiv((await import(pkg)).default); } catch (error) {
+    rpiv = new Error(`RPIV: cannot load ${pkg}: ${error instanceof Error ? error.message : String(error)}`);
   }
   install(pi, realpathSync(fileURLToPath(new URL('../../', import.meta.url))), serveEvents, runtimeDir(process.env), process.pid, spawnCli, undefined, rpiv);
 }
