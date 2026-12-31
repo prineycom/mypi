@@ -519,6 +519,39 @@ test('mypi_ask: an unregistered hand fork gets warmup but cannot ask or record a
   assert.deepEqual([...asked, ...checks(), ...records(), ...pi.emits], []);
 });
 
+test('mypi_ask: nested calls cannot overlap a wait, and abort releases only the old call', async t => {
+  const { pi, ask, asked, mounts, reply, checks, records } = await installedAsk();
+  const controller = new AbortController();
+  t.after(() => controller.abort());
+  const first = ask('script/1', {}, controller.signal);
+  assert.equal(checks().length, 1);
+  const nested = ask('script/2', {}, controller.signal);
+  assert.equal(checks().length, 1, 're-entry must not run Jev, even before the panel mounts');
+  assert.equal((await nested).details.error, 'question-active');
+  await settled();
+  const previous = mounts[0]!;
+  const whileWaiting = await ask('script/3');
+  assert.equal(whileWaiting.isError, true);
+  assert.equal(whileWaiting.details.error, 'question-active');
+  assert.deepEqual(asked.map(({ call }) => call), ['script/1']);
+  assert.deepEqual(pi.emits, [pair[0]]);
+  assert.deepEqual(records(), []);
+
+  controller.abort();
+  assert.deepEqual((await first).details, { answer: null, cancelled: true });
+  assert.deepEqual(pi.emits, pair);
+  const next = ask('script/1');
+  await settled();
+  assert.equal(mounts.length, 2);
+  previous(response(asked[0]!.question.question, 'option', 'B'));
+  assert.deepEqual(pi.emits, [...pair, pair[0]]);
+  assert.deepEqual(records(), []);
+  reply('option', 'A (рекомендую)');
+  assert.deepEqual((await next).details, { answer: 'A', custom: false });
+  assert.deepEqual(pi.emits, [...pair, ...pair]);
+  assert.equal(records().length, 1);
+});
+
 test('mypi_ask: session change closes a question and refuses its late answer', async () => {
   const { pi, ask, asked, reply, records, mounts } = await installedAsk();
   const stale = ask('stale');

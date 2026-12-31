@@ -1,7 +1,7 @@
 import { askRpiv, prepareRpiv } from './rpiv.js';
 import type { AskAnswer, AskContext, AskEvents, AskParams, RpivTool } from './rpiv.js';
 
-type AskError = 'no-ui' | 'rpiv-unavailable' | 'rpiv-conflict' | 'session-unavailable' | 'dialog-failed' | 'journal-failed';
+type AskError = 'no-ui' | 'rpiv-unavailable' | 'rpiv-conflict' | 'session-unavailable' | 'question-active' | 'dialog-failed' | 'journal-failed';
 export type AskDetails = AskAnswer | { answer: null; cancelled: true } | { answer: null; error: AskError; message?: string } | { answer: null; explain: true }
   | { answer: string; custom: false; decidedBy: 'question-check'; reason: string };
 
@@ -38,6 +38,7 @@ function askError(error: AskError, message?: string) {
 }
 
 export function registerAsk(pi: { registerTool(tool: AskTool): void; events: AskEvents }, binding: AskBinding): void {
+  let activeCall: symbol | undefined;
   let repeat: { session: AbortSignal; options: string[] } | undefined;
   pi.registerTool({
     name: ASK_TOOL,
@@ -66,14 +67,16 @@ export function registerAsk(pi: { registerTool(tool: AskTool): void; events: Ask
       const bound = binding.bind(ctx);
       if (signal?.aborted) return cancelled;
       if (bound === undefined) return askError('session-unavailable', 'mypi_ask needs a registered, current Pi session.');
+      if (activeCall !== undefined) return askError('question-active', 'A mypi question is already in progress.');
       const active = signal === undefined ? bound.signal : AbortSignal.any([signal, bound.signal]);
-      const current = () => !active.aborted && bound.isCurrent();
+      const token = activeCall = Symbol();
+      const current = () => activeCall === token && !active.aborted && bound.isCurrent();
       const call = `${ASK_TOOL}:${toolCallId}`;
-      const skip = repeat?.session === bound.signal && repeat.options.length === params.options.length
-        && repeat.options.every((option, i) => option === params.options[i]);
-      repeat = undefined;
       try {
         if (!current()) return cancelled;
+        const skip = repeat?.session === bound.signal && repeat.options.length === params.options.length
+          && repeat.options.every((option, i) => option === params.options[i]);
+        repeat = undefined;
         const question = prepareRpiv(params);
         if (!skip && !question.multiSelect && params.requireHuman !== true) {
           const taken = await bound.check(call, params, ctx.sessionManager?.getSessionFile(), active).catch(() => undefined);
@@ -94,6 +97,8 @@ export function registerAsk(pi: { registerTool(tool: AskTool): void; events: Ask
         return current() ? result(details) : cancelled;
       } catch (error) {
         return current() ? askError('dialog-failed', error instanceof Error ? error.message : String(error)) : cancelled;
+      } finally {
+        if (activeCall === token) activeCall = undefined;
       }
     },
   });
