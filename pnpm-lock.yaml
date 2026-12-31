@@ -162,10 +162,21 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
+overrides:
+  '@juicesharp/rpiv-config': 2.16.0
+
+packageExtensionsChecksum: sha256-d7v53aZ/GgqlOGBVvi1ajTYFGS3VE4TnbCkOt0Jl0oU=
+
 importers:
 
   .:
     dependencies:
+      '@juicesharp/rpiv-ask-user-question':
+        specifier: 2.16.0
+        version: 2.16.0(@juicesharp/rpiv-i18n@2.16.0)
+      '@juicesharp/rpiv-i18n':
+        specifier: 2.16.0
+        version: 2.16.0
       '@modelcontextprotocol/sdk':
         specifier: 1.32.0
         version: 1.32.0(supports-color@7.2.0)(zod@4.6.5)
@@ -267,6 +278,42 @@ packages:
     engines: {node: '>=20'}
     peerDependencies:
       hono: ^4
+
+  '@juicesharp/rpiv-ask-user-question@2.16.0':
+    resolution: {integrity: sha512-xUXndMiLYYIIvQX9DWL357796Ub7Ji/3d1NTNtZ/kH1tUvGingJvWoBSxS2FaUgAOLPU0QK/zG4tvuBEQ3lQ8w==}
+    peerDependencies:
+      '@earendil-works/pi-coding-agent': '*'
+      '@earendil-works/pi-tui': '*'
+      '@juicesharp/rpiv-i18n': '*'
+      typebox: '*'
+    peerDependenciesMeta:
+      '@earendil-works/pi-coding-agent':
+        optional: true
+      '@earendil-works/pi-tui':
+        optional: true
+      '@juicesharp/rpiv-i18n':
+        optional: true
+      typebox:
+        optional: true
+
+  '@juicesharp/rpiv-config@2.16.0':
+    resolution: {integrity: sha512-T4nN/hlBYhPABUZubxDUj6nW0i+aRBjagHy3GmqJcEzHVpnLMR32V7EDDAwV7d98nmOkcuSdQi7RZPtMwt6VpA==}
+    peerDependencies:
+      typebox: '*'
+    peerDependenciesMeta:
+      typebox:
+        optional: true
+
+  '@juicesharp/rpiv-i18n@2.16.0':
+    resolution: {integrity: sha512-LYUueP0wsEjt+WX/eskasmq0H/U1Mlu5veIEk0U6RIRvUkQT2bVxSpb7dWO8V/+IDQn13n2MLDk+RTI3lRwpgw==}
+    peerDependencies:
+      '@earendil-works/pi-coding-agent': '*'
+      '@earendil-works/pi-tui': '*'
+    peerDependenciesMeta:
+      '@earendil-works/pi-coding-agent':
+        optional: true
+      '@earendil-works/pi-tui':
+        optional: true
 
   '@mantine/core@9.7.4':
     resolution: {integrity: sha512-c7aTGELNn74CxG9i5/tq9BHGh0lKdKmGGz+9iDF+gR7Ipt4U1TMM286lAmLpRrKL2bR+UEaN4blZ8UJmOuGJ4Q==}
@@ -1455,6 +1502,20 @@ snapshots:
   '@hono/node-server@2.1.3(hono@4.13.12)':
     dependencies:
       hono: 4.13.12
+
+  '@juicesharp/rpiv-ask-user-question@2.16.0(@juicesharp/rpiv-i18n@2.16.0)':
+    dependencies:
+      '@juicesharp/rpiv-config': 2.16.0
+    optionalDependencies:
+      '@juicesharp/rpiv-i18n': 2.16.0
+
+  '@juicesharp/rpiv-config@2.16.0': {}
+
+  '@juicesharp/rpiv-i18n@2.16.0':
+    dependencies:
+      '@juicesharp/rpiv-config': 2.16.0
+    transitivePeerDependencies:
+      - typebox
 
   '@mantine/core@9.7.4(@mantine/hooks@9.7.4(react@19.3.1))(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
     dependencies:

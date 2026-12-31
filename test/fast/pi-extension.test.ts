@@ -9,6 +9,7 @@ import { CODEMODE_GUIDELINE, install, isEscape } from '../../.pi/extensions/mypi
 import type { RunCli } from '../../.pi/extensions/mypi-lib/install.js';
 import { cellWidth, wrapQuestion } from '../../.pi/extensions/mypi-lib/ask.js';
 import { runtimeDir } from '../../.pi/extensions/mypi-lib/runtime-dir.js';
+import { composeRpiv } from '../../.pi/extensions/mypi-lib/rpiv.js';
 import { childFrame, frame, parentFrame, peerFrame, startFrame } from '../../src/modules/events/public.js';
 import { pointerLine } from '../../src/shared/switch-pointer.js';
 
@@ -30,18 +31,21 @@ function stub() {
   const terminal = { unsubscribed: 0 };
   const commands = new Map<string, { description: string; handler: (args: string, ctx: any) => Promise<void>; getArgumentCompletions?: (prefix: string) => Promise<unknown> }>();
   const tools = new Map<string, any>();
+  const toolRegistrations: string[] = [];
+  const hookRegistrations: string[] = [];
+  const busSubscriptions: string[] = [];
   const registration = () => ({ code: 0, killed: false, stdout: JSON.stringify({ key: state.key, registered: true }) + '\n', stderr: '' });
   const state = { id: 's1', key: 'global', idle: true, name: undefined as string | undefined, file: undefined as string | undefined, header: null as { parentSession?: string } | null, leaf: null as string | null,
     result: (_command: string, args: string[]): unknown => args[1] === 'session' ? registration() : { code: 0, killed: false, stdout: '', stderr: '' } };
   const api = {
-    on(name: string, handler: (event: any, ctx: any) => Promise<unknown> | unknown) { handlers.set(name, handler); },
+    on(name: string, handler: (event: any, ctx: any) => Promise<unknown> | unknown) { hookRegistrations.push(name); handlers.set(name, handler); },
     registerMcpServer(name: string, config: unknown) { servers.push({ name, config }); },
     unregisterMcpServer(name: string) { removed.push(name); },
     registerCommand(name: string, command: { description: string; handler: (args: string, ctx: any) => Promise<void>; getArgumentCompletions?: (prefix: string) => Promise<unknown> }) { commands.set(name, command); },
     async exec(command: string, args: string[], options: unknown) { calls.push([command, args, options]); return state.result(command, args); },
     sendUserMessage(content: string, options?: unknown) { sent.push([content, options]); },
-    registerTool(tool: any) { tools.set(tool.name, tool); },
-    events: { emit(channel: string, data: unknown) { emits.push([channel, data]); }, on() {} },
+    registerTool(tool: any) { toolRegistrations.push(tool.name); tools.set(tool.name, tool); },
+    events: { emit(channel: string, data: unknown) { emits.push([channel, data]); }, on(channel: string) { busSubscriptions.push(channel); } },
   };
   const ctx = { hasUI: true, ui: { notify(message: string, level: string) { notes.push([message, level]); },
     setStatus(key: string, text: string | undefined) { statuses.push([key, text]); },
@@ -64,8 +68,39 @@ function stub() {
     return event.systemPromptOptions as { sections: Record<string, string>; toolGuidelines?: Record<string, string[]> };
   };
   return { api: api as never, handlers, commands, tools, ctx, servers, removed, calls, sent, notes, statuses, inputs, terminal, state, start, stop, turn,
-    options, registration, emits };
+    options, registration, emits, toolRegistrations, hookRegistrations, busSubscriptions };
 }
+
+test('RPIV: a single question tool after reload', async () => {
+  const execute = async () => ({ details: { answers: [], cancelled: true } });
+  const definition = { name: 'ask_user_question', exposure: 'model-only', execute, promptGuidelines: ['raw RPIV guidance'] };
+  for (const reason of ['startup', 'reload']) {
+    const pi = stub();
+    install(pi.api, root, serve, undefined);
+    const originalHooks = [...pi.hookRegistrations];
+    let localRegistrations = 0;
+    const tool = await composeRpiv((local: any) => {
+      local.events.on('rpiv:ask-user:answer', () => assert.fail('unexpected incoming answer'));
+      local.events.emit('rpiv:ask-user:prompt', {});
+      local.on('before_agent_start', () => assert.fail('raw RPIV prompt hook ran'));
+      local.registerTool(definition);
+      localRegistrations++;
+    });
+    assert.equal(localRegistrations, 1);
+    assert.equal(tool?.execute, execute);
+    await pi.start(reason);
+    assert.deepEqual(pi.toolRegistrations, ['mypi_ask']);
+    assert.deepEqual(pi.hookRegistrations, originalHooks);
+    assert.deepEqual(pi.busSubscriptions, []);
+    assert.deepEqual(pi.emits, []);
+    assert.deepEqual((await pi.options()).toolGuidelines, { codemode: [CODEMODE_GUIDELINE] });
+    await pi.stop('reload');
+  }
+  await assert.rejects(composeRpiv(undefined), /RPIV.*factory/i);
+  for (const definitions of [[], [definition, definition], [{ ...definition, exposure: 'direct' }], [{ ...definition, execute: undefined }]]) {
+    await assert.rejects(composeRpiv((local: any) => definitions.forEach(tool => local.registerTool(tool))), /RPIV.*definition/i);
+  }
+});
 
 test('pi extension registers mypi MCP with the session id and loads warmup into every turn', async () => {
   const pi = stub();

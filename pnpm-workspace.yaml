@@ -3,3 +3,18 @@ packages:
   - web
 allowBuilds:
   better-sqlite3: true
+packageExtensions:
+  '@juicesharp/rpiv-ask-user-question@2.16.0':
+    peerDependenciesMeta:
+      '@earendil-works/pi-coding-agent': {optional: true}
+      '@earendil-works/pi-tui': {optional: true}
+      typebox: {optional: true}
+  '@juicesharp/rpiv-i18n@2.16.0':
+    peerDependenciesMeta:
+      '@earendil-works/pi-coding-agent': {optional: true}
+      '@earendil-works/pi-tui': {optional: true}
+  '@juicesharp/rpiv-config@2.16.0':
+    peerDependenciesMeta:
+      typebox: {optional: true}
+overrides:
+  '@juicesharp/rpiv-config': '2.16.0'
