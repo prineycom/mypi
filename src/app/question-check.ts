@@ -3,6 +3,7 @@ import { askJev } from '../infrastructure/jev/jev-client.js';
 import { contextFiles } from '../infrastructure/filesystem/context-files.js';
 import { claudeQuestionContext } from '../infrastructure/transcript/claude-turn.js';
 import { piQuestionContext } from '../infrastructure/transcript/pi-turn.js';
+import { redact } from '../modules/knowledge/public.js';
 import { DEFAULT_QUESTION_CHECK_THRESHOLD } from '../modules/projects/public.js';
 import type { Project } from '../modules/projects/public.js';
 import type { AppCommand } from './commands.js';
@@ -74,15 +75,17 @@ const REASON_TAIL = 'Record it as «решено без вас» in the plan\'s 
 export async function askCheck(runner: SessionRunner, backend: Lookup, root: string, c: Extract<AppCommand, { name: 'ask_check' }>,
   deps: AskCheckDeps): Promise<unknown> {
   const asked = c.hook === undefined ? { ask: true } : '';
-  const markedPi = c.hook === undefined && c.agent === 'pi' && c.call?.startsWith('mypi_ask:');
+  const call = c.call;
+  const markedPi = c.hook === undefined && c.agent === 'pi' && call !== undefined && call.startsWith('mypi_ask:');
   const unconfirmed = { ask: true, error: 'journal-failed' };
   let writing = false;
   try {
     const agent = c.hook === undefined ? c.agent : 'claude';
     const nativeId = c.hook === undefined ? c.nativeId : c.hook.nativeId;
     if (agent === undefined || nativeId === undefined) return asked;
+    if (markedPi && (redact(nativeId) !== nativeId || redact(call) !== call)) return unconfirmed;
     const questions = c.hook === undefined
-      ? c.question === undefined || c.options === undefined ? [] : [{ question: c.question, options: c.options, call: c.call }]
+      ? c.question === undefined || c.options === undefined ? [] : [{ question: c.question, options: c.options, call }]
       : c.hook.questions.map((q, index) => ({ ...q, call: c.hook!.call + '#' + index }));
     if (questions.length === 0 || questions.some(q => q.options.length < 2)) return asked;
     const { key } = await runner.run('session_key', { agent, nativeId });

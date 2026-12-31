@@ -9,7 +9,7 @@ import { archiveOperations } from './archive-operations.js';
 import type { ArchiveOperationInput, ArchiveOperationName } from './archive-operations.js';
 import type { OperationTarget, SessionOperationInput, SessionOperationName } from './session-operations.js';
 import { externalDatabasePath, trustedCheckoutPaths } from '../infrastructure/filesystem/paths.js';
-import { frozenArtifacts, recordData, recordText, redactData } from '../modules/knowledge/public.js';
+import { frozenArtifacts, recordData, recordText, redact, redactData } from '../modules/knowledge/public.js';
 import { InputError } from '../shared/errors.js';
 
 export type { OperationName, OperationTarget };
@@ -104,6 +104,9 @@ const operations = {
     const { by, session, call } = outer;
     const marked = i.kind === 'decision' && by === 'engineer' && typeof session === 'string' && session.trim() !== ''
       && typeof call === 'string' && /^mypi_ask:.+$/s.test(call);
+    if (marked && (redact(session) !== session || redact(call) !== call)) {
+      throw new InputError('The mypi_ask decision identity cannot be recorded');
+    }
     let entry;
     if ('chosenParts' in i.data) {
       if (!marked || 'chosen' in outer) throw new InputError('Invalid mypi_ask decision');

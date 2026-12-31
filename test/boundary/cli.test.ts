@@ -524,6 +524,21 @@ test('real CLI journal add --kind writes a typed record and journal read --type 
   assert.deepEqual(afterReplay.filter(e => e.data['call'] !== fresh), beforeReplay);
   assert.deepEqual(afterReplay.filter(e => e.data['call'] === fresh).map(e => e.data),
     [{ by: 'question_check', question, options, session: nativeId, call: fresh, chosen: 'A', reason }]);
+  const maskedId = 'mypi_' + '0'.repeat(40);
+  assert.deepEqual(await runner.run('session_save', { agent: 'pi', nativeId: maskedId, device: runner.device, candidateKey: 'MP-1', fork: false,
+    otherLive: [], own: [] }), { key: 'MP-1', registered: true });
+  for (const [field, session, call] of [['session', maskedId, 'mypi_ask:masked-session'], ['call', nativeId, 'mypi_ask:' + maskedId]] as const) {
+    await t.test(`marked Pi decisions refuse a ${field} that redaction would change`, async () => {
+      const before = await decisions('task:MP-1');
+      const engineer = writeDecision({ by: 'engineer', question, options, session, call, chosen: 'B' });
+      await engineer.catch(() => {});
+      const verdict = await check(call, session);
+      const after = await decisions('task:MP-1');
+      assert.deepEqual({ verdict, added: after.length - before.length }, { verdict: { ask: true, error: 'journal-failed' }, added: 0 });
+      await assert.rejects(engineer, { message: 'The mypi_ask decision identity cannot be recorded' });
+      assert.deepEqual(after, before);
+    });
+  }
   for (const args of [['--kind', 'milestone', '--data', '[1]'], ['--kind', 'bogus', '--data', '{}'], ['text', '--kind', 'milestone', '--data', '{"what":"x"}']]) {
     const refused = run(['journal', 'add', ...args, '-s', 'task:MP-1']);
     assert.equal(refused.status, 1, args.join(' '));
