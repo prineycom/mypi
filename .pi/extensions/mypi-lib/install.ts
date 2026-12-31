@@ -357,7 +357,7 @@ export function install(pi: ExtensionAPI, root: string, serve: ServeEvents, runt
     },
   });
   const check = async (id: string, call: string, question: string, options: string[], file: string | undefined, signal: AbortSignal) => {
-    const result = await pi.exec('node', [cli, 'ask', 'check', '--agent', 'pi', '--native-id', id, '--call', call, '--question', question,
+    const result = await pi.exec('node', [cli, 'ask', 'check', '--agent', 'pi', '--native-id', id, '--call', call, '--question=' + question,
       '--options', JSON.stringify(options), ...(file ? ['--file', file] : [])], { cwd: root, timeout: 20000, signal });
     if (result.code !== 0 || result.killed) throw new Error('Unconfirmed mypi question check');
     const verdict = JSON.parse(result.stdout) as { ask?: unknown; chosen?: unknown; reason?: unknown; error?: unknown } | null;

@@ -10,6 +10,7 @@ import type { RunCli } from '../../.pi/extensions/mypi-lib/install.js';
 import { runtimeDir } from '../../.pi/extensions/mypi-lib/runtime-dir.js';
 import { askRpiv, composeRpiv, prepareRpiv, readRpiv, runRpiv } from '../../.pi/extensions/mypi-lib/rpiv.js';
 import type { AskComponent, AskParams, RpivQuestion, RpivTool } from '../../.pi/extensions/mypi-lib/rpiv.js';
+import { parseCommand } from '../../src/cli/command.js';
 import { childFrame, frame, parentFrame, peerFrame, startFrame } from '../../src/modules/events/public.js';
 import { pointerLine } from '../../src/shared/switch-pointer.js';
 
@@ -422,7 +423,7 @@ test('mypi_ask: one live tool, Jev uses originals and both explanation paths byp
   const auto = await ask('auto');
   assert.deepEqual(auto.details, { answer: 'A', custom: false, decidedBy: 'question-check', reason: 'noise' });
   assert.deepEqual(JSON.parse(auto.content[0].text), auto.details);
-  assert.deepEqual(checks()[0]?.[1], [cli, 'ask', 'check', '--agent', 'pi', '--native-id', 's1', '--call', 'mypi_ask:auto', '--question', 'Q?\n\nDetails.',
+  assert.deepEqual(checks()[0]?.[1], [cli, 'ask', 'check', '--agent', 'pi', '--native-id', 's1', '--call', 'mypi_ask:auto', '--question=Q?\n\nDetails.',
     '--options', '["A","B"]', '--file', '/session.jsonl']);
   assert.equal((checks()[0]?.[2] as { timeout: number }).timeout, 20000);
   assert.equal(asked.length, 0);
@@ -459,6 +460,18 @@ test('mypi_ask: one live tool, Jev uses originals and both explanation paths byp
   assert.deepEqual((await ask('headless', {}, undefined, false)).details, { answer: null, error: 'no-ui' });
   assert.equal(checks().length, before);
   assert.deepEqual(records(), []);
+});
+
+test('mypi_ask: the CLI parses a leading-hyphen question without changing its text', async () => {
+  const { ask, checks, state, ok } = await installedAsk();
+  const question = '--help:\n  Which behavior should we keep?  \n';
+  state.check = ok({ ask: false, chosen: 'A', reason: 'noise' });
+  await ask('leading-hyphen', { question });
+  assert.equal(checks().length, 1);
+  const parsed = parseCommand((checks()[0]![1] as string[]).slice(1));
+  assert.equal(parsed.type, 'workspace');
+  assert.equal(parsed.name, 'ask check');
+  assert.equal(parsed.options.question, question);
 });
 
 test('mypi_ask: a confirmed re-ask consumes the explanation bypass in the same session', async () => {
