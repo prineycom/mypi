@@ -10,7 +10,7 @@ import type { RunCli } from '../../.pi/extensions/mypi-lib/install.js';
 import { cellWidth, wrapQuestion } from '../../.pi/extensions/mypi-lib/ask.js';
 import type { AskComponent } from '../../.pi/extensions/mypi-lib/ask.js';
 import { runtimeDir } from '../../.pi/extensions/mypi-lib/runtime-dir.js';
-import { composeRpiv, runRpiv } from '../../.pi/extensions/mypi-lib/rpiv.js';
+import { askRpiv, composeRpiv, prepareRpiv, readRpiv, runRpiv } from '../../.pi/extensions/mypi-lib/rpiv.js';
 import type { RpivTool } from '../../.pi/extensions/mypi-lib/rpiv.js';
 import { childFrame, frame, parentFrame, peerFrame, startFrame } from '../../src/modules/events/public.js';
 import { pointerLine } from '../../src/shared/switch-pointer.js';
@@ -204,6 +204,123 @@ test('RPIV: abort and late done release Pi once, including a late mount', async 
   dialog.controller.abort();
   await assert.rejects(dialog.run(), { name: 'AbortError' });
   assert.deepEqual(dialog.pi.emits, []);
+});
+
+const explanation = 'Не понимаю вопрос — поясни';
+const explanationHint = `Чтобы попросить пояснение, введите в своём ответе ровно „${explanation}“ без отметок и заметки`;
+const response = (question: string, kind: string, answer: string | null, extra = {}) => ({
+  cancelled: false, answers: [{ questionIndex: 0, question, kind, answer, ...extra }],
+});
+
+test('RPIV: two to four originals and only the applicable explanation route', () => {
+  const long = 'Описание очень длинного варианта, без усечения. '.repeat(5);
+  const header = 'Очень длинный заголовок';
+  const text = 'Вопрос?\n\nВторой абзац.\x1b[31m';
+  for (const options of [['Other', 'B'], ['A', 'A', 'Type something.'], [long, 'Next', 'Далее', 'Вариант 1']]) {
+    const descriptions = options.map((_, i) => `описание ${i}\n\nещё строка`);
+    const question = prepareRpiv({ question: text, options, header, descriptions });
+    const labels = question.options.map(o => o.label);
+    assert.equal(question.header, 'Вопрос');
+    assert.ok(question.question.startsWith('Вопрос: ' + header + '\n\nВопрос?\n\nВторой абзац.'));
+    assert.ok(!question.question.includes('\x1b'));
+    assert.equal(question.question.includes(explanationHint), options.length === 4);
+    assert.equal(labels.length, Math.min(options.length + 1, 4));
+    assert.equal(new Set(labels).size, labels.length);
+    assert.match(labels[0]!, /рекомендую/);
+    if (options.length < 4) assert.equal(labels.at(-1), explanation);
+    for (const [i, option] of options.entries()) {
+      const label = labels[i]!;
+      const description = question.options[i]!.description;
+      assert.ok(label.length <= 60 && !['Other', 'Type something.', 'Next', 'Далее'].includes(label));
+      assert.ok(description.includes(descriptions[i]!));
+      if (!label.includes(option)) assert.ok(description.includes(option));
+      assert.deepEqual(readRpiv(question, options, response(question.question, 'option', label)), { answer: option, custom: false });
+    }
+  }
+  assert.throws(() => prepareRpiv({ question: text, options: ['A', 'B'], descriptions: ['A only'] }), /descriptions/);
+  const approval = prepareRpiv({ question: 'Продолжить?', options: ['Одобрить', 'Стоп'], multiSelect: true, requireHuman: true });
+  assert.equal(approval.multiSelect, false);
+  assert.equal(approval.options[2]?.label, explanation);
+});
+
+test('RPIV: only the applicable exact explanation, never a note or cancelled draft', () => {
+  const explain = { answer: null, explain: true };
+  const options = ['A', 'B', 'C', 'D'];
+  for (const multiSelect of [false, true]) {
+    const question = prepareRpiv({ question: 'Q?', options, multiSelect });
+    const kind = multiSelect ? 'multi' : 'custom';
+    const extras = multiSelect ? { selected: [] } : {};
+    const read = (answer: string, notes?: string) => readRpiv(question, options,
+      response(question.question, kind, answer, { ...extras, ...(notes === undefined ? {} : { notes }) }));
+    assert.ok(question.question.includes(explanationHint));
+    assert.deepEqual(read(explanation), explain);
+    for (const typed of ['Поясни', explanation + ' ', explanation.toLowerCase()]) {
+      assert.deepEqual(read(typed), multiSelect ? { answer: null, cancelled: true } : { answer: typed, custom: true });
+    }
+    assert.deepEqual(read(explanation, 'Я уточню'), multiSelect ? { answer: null, cancelled: true }
+      : { answer: explanation, custom: true, notes: 'Я уточню' });
+    assert.deepEqual(readRpiv(question, options, { ...response(question.question, kind, explanation, extras), cancelled: true }),
+      { answer: null, cancelled: true });
+  }
+  const small = options.slice(0, 3);
+  const question = prepareRpiv({ question: 'Q?', options: small });
+  const read = (kind: string, answer: string, extra = {}) => readRpiv(question, small, response(question.question, kind, answer, extra));
+  assert.deepEqual(read('option', explanation), explain);
+  assert.deepEqual(read('custom', explanation), { answer: explanation, custom: true });
+  assert.deepEqual(read('option', 'B', { notes: explanation }), { answer: 'B', custom: false, notes: explanation });
+  for (const invalid of [response('a different question', 'option', 'B'), response(question.question, 'option', 'unlisted'),
+    response(question.question, 'option', 'B', { questionIndex: 1 }), response(question.question, 'multi', null, { selected: ['B'] }),
+    { ...response(question.question, 'option', 'B'), unanswered: [0] }]) {
+    assert.throws(() => readRpiv(question, small, invalid), /RPIV/);
+  }
+});
+
+test('RPIV: a confirmed set keeps selected originals, text and note separate', () => {
+  const options = ['Other', 'B', 'C'];
+  const question = prepareRpiv({ question: 'Q?', options, multiSelect: true });
+  const labels = question.options.map(o => o.label);
+  const selected = [labels[2]!, labels[0]!, labels[0]!];
+  const read = (answer: string | null, extra = {}) => readRpiv(question, options,
+    response(question.question, 'multi', answer, { selected, ...extra }));
+  const text = '  one, two\n\n three | " \\  ';
+  const note = '  note\nagain  ';
+  for (const answer of [null, text, explanation]) for (const notes of [undefined, note, explanation]) {
+    assert.deepEqual(read(answer, notes === undefined ? {} : { notes }),
+      { multiSelect: true, selected: ['Other', 'C'], answer, custom: answer !== null, ...(notes === undefined ? {} : { notes }) });
+  }
+  assert.deepEqual(read('  ', { selected: [] }), { answer: null, cancelled: true });
+  assert.throws(() => read(null, { selected: ['missing'] }), /RPIV/);
+  assert.throws(() => read(null, { selected: undefined }), /RPIV/);
+});
+
+test('RPIV RPC: exact returned list rows, typed input, cancel and explanation', async () => {
+  const options = ['Одобрить', 'Стоп', 'C', 'D'];
+  const signal = new AbortController().signal;
+  const tool: RpivTool = { execute: async () => assert.fail('RPC attempted RPIV’s TUI path') };
+  const run = async (choices: ((rows: string[]) => string | undefined)[], values: (string | undefined)[], flags = {}) => {
+    const pi = stub();
+    const result = await askRpiv(tool, 'rpc', { question: 'Q?', options, ...flags }, signal, undefined, {
+      mode: 'rpc', hasUI: true, ui: {
+        select: async (_title, rows, opts) => { assert.equal(opts?.signal, signal); return choices.shift()!(rows); },
+        input: async (_title, _placeholder, opts) => { assert.equal(opts?.signal, signal); return values.shift(); },
+      },
+    }, () => true, pi.events);
+    assert.deepEqual(pi.emits, pair);
+    return result;
+  };
+  const own = (rows: string[]) => rows.find(row => row === 'Своё слово');
+  const notes = (rows: string[]) => rows.find(row => row === 'Заметки:');
+  const submit = (rows: string[]) => rows.find(row => row === 'Отправить ответы');
+  assert.deepEqual(await run([r => r[0]], [], { requireHuman: true }), { answer: 'Одобрить', custom: false });
+  for (const text of ['1', 'Одобрить', '  своё\nслово  ']) {
+    assert.deepEqual(await run([own], [text], { requireHuman: true }), { answer: text, custom: true });
+  }
+  assert.deepEqual(await run([own], [explanation]), { answer: null, explain: true });
+  assert.deepEqual(await run([own], [undefined]), { answer: null, cancelled: true });
+  assert.deepEqual(await run([() => undefined], []), { answer: null, cancelled: true });
+  assert.deepEqual(await run([r => r[1], notes, own, submit], [' заметка ', '  текст\n  '], { multiSelect: true }),
+    { multiSelect: true, selected: ['Стоп'], answer: '  текст\n  ', custom: true, notes: ' заметка ' });
+  for (const value of ['1', 'Одобрить']) await assert.rejects(run([() => value], []), /RPC/);
 });
 
 test('pi extension registers mypi MCP with the session id and loads warmup into every turn', async () => {

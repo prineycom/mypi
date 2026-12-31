@@ -1,4 +1,11 @@
-export interface AskParams { question: string; options: string[] }
+export interface AskParams {
+  question: string;
+  options: string[];
+  header?: string;
+  descriptions?: string[];
+  multiSelect?: boolean;
+  requireHuman?: boolean;
+}
 
 export interface AskTui { terminal: { rows: number; columns: number }; requestRender(): void }
 
@@ -22,7 +29,10 @@ export interface AskContext {
   };
 }
 
-type AskDetails = { answer: string; custom: boolean } | { answer: null; cancelled: true } | { answer: null; error: 'no-ui' } | { answer: null; explain: true }
+export type AskAnswer = { answer: string; custom: boolean; notes?: string }
+  | { multiSelect: true; selected: string[]; answer: string | null; custom: boolean; notes?: string };
+
+export type AskDetails = AskAnswer | { answer: null; cancelled: true } | { answer: null; error: 'no-ui' } | { answer: null; explain: true }
   | { answer: string; custom: false; decidedBy: 'question-check'; reason: string };
 
 export interface AskTool {
@@ -31,12 +41,12 @@ export interface AskTool {
   description: string;
   parameters: Record<string, unknown>;
   executionMode: 'sequential';
-  execute(toolCallId: string, params: AskParams, signal: AbortSignal, onUpdate: unknown, ctx: AskContext):
-    Promise<{ content: { type: 'text'; text: string }[]; details: AskDetails; isError?: boolean }>;
+  execute(toolCallId: string, params: AskParams, signal: AbortSignal | undefined, onUpdate: unknown, ctx: AskContext):
+    Promise<{ content: { type: 'text'; text: string }[]; details: AskDetails; isError?: boolean; terminate?: boolean }>;
 }
 
-const OWN_WORD = 'Своё слово';
-const EXPLAIN = 'Не понимаю вопрос — поясни';
+export const OWN_WORD = 'Своё слово';
+export const EXPLAIN = 'Не понимаю вопрос — поясни';
 
 const WIDE: [number, number][] = [
   [0x1100, 0x115f], [0x231a, 0x231b], [0x2329, 0x232a], [0x23e9, 0x23ec], [0x23f0, 0x23f0], [0x23f3, 0x23f3], [0x25fd, 0x25fe], [0x2614, 0x2615],
@@ -181,6 +191,10 @@ export function registerAsk(pi: { registerTool(tool: AskTool): void; events?: As
       properties: {
         question: { type: 'string', description: 'The question: short paragraphs separated by a blank line — the facts, then one line per option' },
         options: { type: 'array', items: { type: 'string' }, minItems: 2, maxItems: 4, description: 'Option labels, the recommended one first' },
+        header: { type: 'string', description: 'Short question heading' },
+        descriptions: { type: 'array', items: { type: 'string' }, minItems: 2, maxItems: 4, description: 'One description per option in the same order' },
+        multiSelect: { type: 'boolean', description: 'Allow a set only for compatible options, never for approvals' },
+        requireHuman: { type: 'boolean', description: 'Require an explicit human choice for approvals; always single-select' },
       },
       required: ['question', 'options'],
       additionalProperties: false,
@@ -204,18 +218,18 @@ export function registerAsk(pi: { registerTool(tool: AskTool): void; events?: As
         const list = [params.options[0] + ' (рекомендую)', ...params.options.slice(1), EXPLAIN, OWN_WORD];
         const cancelled = done({ answer: null, cancelled: true });
         const choose = async (): Promise<string | undefined> => {
-          if (ctx.mode !== 'tui' || typeof ctx.ui.custom !== 'function') return ctx.ui.select(params.question, list, { signal });
-          if (signal.aborted) return undefined;
+          if (ctx.mode !== 'tui' || typeof ctx.ui.custom !== 'function') return ctx.ui.select(params.question, list, signal === undefined ? undefined : { signal });
+          if (signal?.aborted) return undefined;
           return ctx.ui.custom<string | undefined>((tui, theme, kb, finish) => {
             let finished = false;
             const close = (value: string | undefined) => {
               if (finished) return;
               finished = true;
-              signal.removeEventListener('abort', abort);
+              signal?.removeEventListener('abort', abort);
               finish(value);
             };
             const abort = () => close(undefined);
-            signal.addEventListener('abort', abort, { once: true });
+            signal?.addEventListener('abort', abort, { once: true });
             return askComponent(params.question, list, tui, theme, kb, close);
           }, { overlay: true, overlayOptions: { width: '100%', maxHeight: '100%', anchor: 'bottom-center' }, blocked: { kind: 'question', message: 'mypi_ask' } });
         };
@@ -227,7 +241,7 @@ export function registerAsk(pi: { registerTool(tool: AskTool): void; events?: As
           return done({ answer: null, explain: true });
         }
         if (index === list.length - 1) {
-          const typed = (await ctx.ui.input(OWN_WORD + ':', undefined, { signal }))?.trim();
+          const typed = (await ctx.ui.input(OWN_WORD + ':', undefined, signal === undefined ? undefined : { signal }))?.trim();
           if (!typed) return cancelled;
           await onAnswer?.({ question: params.question, options: params.options, answer: typed }).catch(() => undefined);
           return done({ answer: typed, custom: true });
