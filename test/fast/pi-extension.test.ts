@@ -461,6 +461,34 @@ test('mypi_ask: one live tool, Jev uses originals and both explanation paths byp
   assert.deepEqual(records(), []);
 });
 
+test('mypi_ask: a confirmed re-ask consumes the explanation bypass in the same session', async () => {
+  const { ask, asked, reply, checks, records, state, ok } = await installedAsk();
+  const original = ask('explain');
+  await settled();
+  reply('option', explanation);
+  assert.deepEqual((await original).details, { answer: null, explain: true });
+  assert.equal(checks().length, 1);
+  assert.deepEqual(records(), []);
+
+  state.check = ok({ ask: false, chosen: 'A', reason: 'noise' });
+  const simplified = ask('simplified', { question: 'Simpler?' });
+  await settled();
+  assert.equal(asked.at(-1)?.call, 'simplified');
+  reply('option', 'B');
+  assert.deepEqual((await simplified).details, { answer: 'B', custom: false });
+  assert.equal(checks().length, 1);
+  assert.equal(records().length, 1);
+
+  const ordinary = ask('ordinary');
+  await settled();
+  if (asked.at(-1)?.call === 'ordinary') reply('option', 'B');
+  const verdict = await ordinary;
+  assert.equal(checks().length, 2);
+  assert.deepEqual(verdict.details, { answer: 'A', custom: false, decidedBy: 'question-check', reason: 'noise' });
+  assert.deepEqual(asked.map(({ call }) => call), ['explain', 'simplified']);
+  assert.equal(records().length, 1);
+});
+
 test('mypi_ask: exact confirmed answer, approval provenance and one scoped journal call', async () => {
   const { pi, ask, asked, reply, checks, records, state, ok } = await installedAsk();
   state.check = ok({ ask: false, chosen: 'A', reason: 'noise' });
