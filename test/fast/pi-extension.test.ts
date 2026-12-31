@@ -375,7 +375,7 @@ test('mypi_ask: only the stock panel, with no legacy path when RPIV is unavailab
   const reply = await tool.execute('missing', { question: 'Q?', options: ['A', 'B'] }, undefined, undefined,
     { ...pi.ctx, mode: 'tui', ui: { custom: unexpected, select: unexpected, input: unexpected } });
   assert.equal(reply.isError, true);
-  assert.equal(reply.terminate, true);
+  assert.equal(reply.terminate, undefined);
   assert.equal(reply.details.error, 'rpiv-unavailable');
   assert.equal(prompts, 0);
   assert.equal(pi.calls.length, calls);
@@ -494,10 +494,34 @@ test('mypi_ask: exact confirmed answer, approval provenance and one scoped journ
   reply('option', asked.at(-1)!.question.options[1]!.label);
   const denied = await uncertain;
   assert.equal(denied.isError, true);
+  assert.equal(denied.terminate, undefined);
   assert.equal(denied.details.answer, null);
   assert.equal(denied.details.error, 'journal-failed');
   assert.equal(records().length, 3);
   assert.deepEqual(pi.emits, [...pair, ...pair, ...pair]);
+});
+
+test('mypi_ask: cancelling a flow question after an answer leaves the stop follow-up available', async () => {
+  const { pi, ask, reply, mounts, records } = await installedAsk();
+  await pi.commands.get('flow')!.handler('fx MP-12', pi.ctx);
+  assert.deepEqual(pi.sent, [['/skill:flow fx MP-12', { expandPromptTemplates: true }]]);
+  const first = ask('flow-first');
+  await settled();
+  reply('option', 'B');
+  assert.deepEqual((await first).details, { answer: 'B', custom: false });
+  const written = records();
+  assert.equal(written.length, 1);
+
+  const next = ask('flow-next');
+  await settled();
+  assert.equal(mounts.length, 2);
+  mounts[1]!(rpivCancelled);
+  const stopped = await next;
+  assert.deepEqual(stopped.details, { answer: null, cancelled: true });
+  assert.deepEqual(JSON.parse(stopped.content[0].text), stopped.details);
+  assert.equal(stopped.terminate, undefined);
+  assert.deepEqual(records(), written);
+  assert.deepEqual(pi.emits, [...pair, ...pair]);
 });
 
 test('mypi_ask: an unregistered hand fork gets warmup but cannot ask or record a decision', async () => {
@@ -563,7 +587,7 @@ test('mypi_ask: session change closes a question and refuses its late answer', a
   await pi.start('new');
   const result = await stale;
   assert.deepEqual(result.details, { answer: null, cancelled: true });
-  assert.equal(result.terminate, true);
+  assert.equal(result.terminate, undefined);
   previous(response('Q?\n\nDetails.', 'option', 'B'));
   assert.deepEqual(records(), []);
   const next = ask('new');

@@ -13,7 +13,7 @@ export interface AskTool {
   executionMode: 'sequential';
   prepareLoadout(loadout: { declared: readonly { name: string }[] }): { hiddenDeclarations: string[] } | undefined;
   execute(toolCallId: string, params: AskParams, signal: AbortSignal | undefined, onUpdate: unknown, ctx: AskContext):
-    Promise<{ content: { type: 'text'; text: string }[]; details: AskDetails; isError?: boolean; terminate?: boolean }>;
+    Promise<{ content: { type: 'text'; text: string }[]; details: AskDetails; isError?: boolean }>;
 }
 
 export const RPIV_CONFLICT = 'RPIV: ask_user_question is registered separately. Disable that registration and reload Pi.';
@@ -34,7 +34,7 @@ function result(details: AskDetails) {
 }
 
 function askError(error: AskError, message?: string) {
-  return { ...result({ answer: null, error, ...(message === undefined ? {} : { message }) }), isError: true, terminate: true };
+  return { ...result({ answer: null, error, ...(message === undefined ? {} : { message }) }), isError: true };
 }
 
 export function registerAsk(pi: { registerTool(tool: AskTool): void; events: AskEvents }, binding: AskBinding): void {
@@ -43,7 +43,7 @@ export function registerAsk(pi: { registerTool(tool: AskTool): void; events: Ask
   pi.registerTool({
     name: ASK_TOOL,
     label: 'mypi ask',
-    description: 'Ask the engineer one question with 2–4 options, the recommendation first. Write short paragraphs: facts, then the consequences of each option. TUI uses the stock RPIV panel; RPC uses Pi dialogs. Use multiSelect only for compatible choices and requireHuman:true for approvals. Only the expected explicit single-option answer from the engineer in this session (custom:false, no notes, multiSelect or decidedBy) can approve. For two or three single choices, «Не понимаю вопрос — поясни» is a list item; with four choices or a set, enter that exact phrase alone as custom text, without selections or a note. On {answer:null,explain:true}, record nothing and ask again with the same options in plain words. On cancellation or error, stop; record no answer and do not try another channel. An automatic question-check answer has decidedBy:"question-check" and a reason; report it as decided without asking, not as the engineer’s decision.',
+    description: 'Ask the engineer one question with 2–4 options, the recommendation first. Write short paragraphs: facts, then the consequences of each option. TUI uses the stock RPIV panel; RPC uses Pi dialogs. Use multiSelect only for compatible choices and requireHuman:true for approvals. Only the expected explicit single-option answer from the engineer in this session (custom:false, no notes, multiSelect or decidedBy) can approve. For two or three single choices, «Не понимаю вопрос — поясни» is a list item; with four choices or a set, enter that exact phrase alone as custom text, without selections or a note. On {answer:null,explain:true}, record nothing and ask again with the same options in plain words. On cancellation or error, stop the workflow: record no new answer, do not advance or try another channel, and follow the current skill’s stop cleanup and reporting rules. An automatic question-check answer has decidedBy:"question-check" and a reason; report it as decided without asking, not as the engineer’s decision.',
     parameters: {
       type: 'object',
       properties: {
@@ -63,7 +63,7 @@ export function registerAsk(pi: { registerTool(tool: AskTool): void; events: Ask
       if (!ctx.hasUI) return askError('no-ui');
       if (binding.conflict()) return askError('rpiv-conflict', RPIV_CONFLICT);
       if (binding.tool instanceof Error) return askError('rpiv-unavailable', binding.tool.message);
-      const cancelled = { ...result({ answer: null, cancelled: true }), terminate: true };
+      const cancelled = result({ answer: null, cancelled: true });
       const bound = binding.bind(ctx);
       if (signal?.aborted) return cancelled;
       if (bound === undefined) return askError('session-unavailable', 'mypi_ask needs a registered, current Pi session.');
