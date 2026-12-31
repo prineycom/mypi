@@ -1,6 +1,41 @@
 import { stripVTControlCharacters } from 'node:util';
-import { EXPLAIN, OWN_WORD } from './ask.js';
-import type { AskComponent, AskContext, AskDetails, AskEvents, AskKeybindings, AskParams, AskTheme, AskTui } from './ask.js';
+
+export interface AskParams {
+  question: string;
+  options: string[];
+  header?: string;
+  descriptions?: string[];
+  multiSelect?: boolean;
+  requireHuman?: boolean;
+}
+
+export interface AskTui { terminal: { rows: number; columns: number }; requestRender(): void }
+
+export interface AskTheme { fg(color: string, text: string): string; bold(text: string): string }
+
+export interface AskEvents { emit(channel: string, data: unknown): void }
+
+export interface AskKeybindings { matches(data: string, id: string): boolean }
+
+export interface AskComponent { render(width: number): string[]; handleInput?(data: string): void; invalidate(): void; capturesViewportInput?: boolean }
+
+export interface AskContext {
+  hasUI: boolean;
+  mode?: string;
+  sessionManager?: { getSessionFile(): string | undefined; getSessionId?(): string };
+  ui: {
+    select(title: string, options: string[], opts?: { signal?: AbortSignal }): Promise<string | undefined>;
+    input(title: string, placeholder?: string, opts?: { signal?: AbortSignal }): Promise<string | undefined>;
+    custom?<T>(factory: (tui: AskTui, theme: AskTheme, keybindings: AskKeybindings, done: (value: T) => void) => AskComponent,
+      options?: { overlay?: boolean; overlayOptions?: { width?: string; maxHeight?: string; anchor?: string }; blocked?: { kind: 'question'; message: string } }): Promise<T>;
+  };
+}
+
+export type AskAnswer = { answer: string; custom: boolean; notes?: string }
+  | { multiSelect: true; selected: string[]; answer: string | null; custom: boolean; notes?: string };
+
+export const OWN_WORD = 'Своё слово';
+export const EXPLAIN = 'Не понимаю вопрос — поясни';
 
 export interface RpivQuestion {
   question: string;
@@ -147,7 +182,7 @@ export function prepareRpiv(params: AskParams): RpivQuestion {
     header: longHeader || !heading.trim() ? 'Вопрос' : heading, options: rows, multiSelect };
 }
 
-export function readRpiv(question: RpivQuestion, options: string[], value: unknown): AskDetails {
+export function readRpiv(question: RpivQuestion, options: string[], value: unknown): AskAnswer | typeof CANCELLED | typeof EXPLAINED {
   const invalid = () => { throw new Error('RPIV: incompatible questionnaire result'); };
   const details = value as { cancelled?: unknown; error?: unknown; answers?: unknown; unanswered?: unknown; globalNote?: unknown } | null;
   if (details?.error !== undefined) return invalid();
@@ -223,10 +258,9 @@ async function rpcQuestion(question: RpivQuestion, ctx: AskContext, signal: Abor
   }
 }
 
-export async function askRpiv(tool: RpivTool, toolCallId: string, params: AskParams, signal: AbortSignal,
-  update: unknown, ctx: AskContext, isCurrent: () => boolean, events: AskEvents): Promise<AskDetails> {
-  const question = prepareRpiv(params);
+export async function askRpiv(tool: RpivTool, toolCallId: string, question: RpivQuestion, options: string[], signal: AbortSignal,
+  update: unknown, ctx: AskContext, isCurrent: () => boolean, events: AskEvents) {
   const details = ctx.mode === 'rpc' ? await rpcQuestion(question, ctx, signal, isCurrent, events)
     : await runRpiv(tool, toolCallId, question, signal, update, ctx, isCurrent, events);
-  return readRpiv(question, params.options, details);
+  return readRpiv(question, options, details);
 }

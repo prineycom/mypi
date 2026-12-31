@@ -1,38 +1,10 @@
-export interface AskParams {
-  question: string;
-  options: string[];
-  header?: string;
-  descriptions?: string[];
-  multiSelect?: boolean;
-  requireHuman?: boolean;
-}
+import { askRpiv, EXPLAIN, OWN_WORD, prepareRpiv } from './rpiv.js';
+import type { AskAnswer, AskComponent, AskContext, AskEvents, AskKeybindings, AskParams, AskTheme, AskTui, RpivTool } from './rpiv.js';
 
-export interface AskTui { terminal: { rows: number; columns: number }; requestRender(): void }
+export type { AskComponent, AskEvents, AskParams } from './rpiv.js';
 
-export interface AskTheme { fg(color: string, text: string): string; bold(text: string): string }
-
-export interface AskEvents { emit(channel: string, data: unknown): void }
-
-export interface AskKeybindings { matches(data: string, id: string): boolean }
-
-export interface AskComponent { render(width: number): string[]; handleInput?(data: string): void; invalidate(): void; capturesViewportInput?: boolean }
-
-export interface AskContext {
-  hasUI: boolean;
-  mode?: string;
-  sessionManager?: { getSessionFile(): string | undefined };
-  ui: {
-    select(title: string, options: string[], opts?: { signal?: AbortSignal }): Promise<string | undefined>;
-    input(title: string, placeholder?: string, opts?: { signal?: AbortSignal }): Promise<string | undefined>;
-    custom?<T>(factory: (tui: AskTui, theme: AskTheme, keybindings: AskKeybindings, done: (value: T) => void) => AskComponent,
-      options?: { overlay?: boolean; overlayOptions?: { width?: string; maxHeight?: string; anchor?: string }; blocked?: { kind: 'question'; message: string } }): Promise<T>;
-  };
-}
-
-export type AskAnswer = { answer: string; custom: boolean; notes?: string }
-  | { multiSelect: true; selected: string[]; answer: string | null; custom: boolean; notes?: string };
-
-export type AskDetails = AskAnswer | { answer: null; cancelled: true } | { answer: null; error: 'no-ui' } | { answer: null; explain: true }
+type AskError = 'no-ui' | 'rpiv-unavailable' | 'rpiv-conflict' | 'session-unavailable' | 'dialog-failed' | 'journal-failed';
+export type AskDetails = AskAnswer | { answer: null; cancelled: true } | { answer: null; error: AskError; message?: string } | { answer: null; explain: true }
   | { answer: string; custom: false; decidedBy: 'question-check'; reason: string };
 
 export interface AskTool {
@@ -41,12 +13,31 @@ export interface AskTool {
   description: string;
   parameters: Record<string, unknown>;
   executionMode: 'sequential';
+  prepareLoadout?(loadout: { declared: readonly { name: string }[] }): { hiddenDeclarations: string[] } | undefined;
   execute(toolCallId: string, params: AskParams, signal: AbortSignal | undefined, onUpdate: unknown, ctx: AskContext):
     Promise<{ content: { type: 'text'; text: string }[]; details: AskDetails; isError?: boolean; terminate?: boolean }>;
 }
 
-export const OWN_WORD = 'Своё слово';
-export const EXPLAIN = 'Не понимаю вопрос — поясни';
+export const RPIV_CONFLICT = 'RPIV: ask_user_question is registered separately. Disable that registration and reload Pi.';
+const RPIV_TOOL = 'ask_user_question';
+const ASK_TOOL = 'mypi_ask';
+
+type AskVerdict = { chosen: string; reason: string };
+export interface AskProbe {
+  tool: RpivTool | Error;
+  conflict(): boolean;
+  bind(ctx: AskContext): { signal: AbortSignal; isCurrent(): boolean;
+    check(call: string, params: AskParams, file: string | undefined, signal: AbortSignal): Promise<AskVerdict | undefined>;
+    onAnswer(call: string, params: AskParams, answer: AskAnswer, signal: AbortSignal): Promise<void> } | undefined;
+}
+
+function result(details: AskDetails) {
+  return { content: [{ type: 'text' as const, text: JSON.stringify(details) }], details };
+}
+
+function askError(error: AskError, message?: string) {
+  return { ...result({ answer: null, error, ...(message === undefined ? {} : { message }) }), isError: true, terminate: true };
+}
 
 const WIDE: [number, number][] = [
   [0x1100, 0x115f], [0x231a, 0x231b], [0x2329, 0x232a], [0x23e9, 0x23ec], [0x23f0, 0x23f0], [0x23f3, 0x23f3], [0x25fd, 0x25fe], [0x2614, 0x2615],
@@ -178,14 +169,17 @@ function askComponent(question: string, list: string[], tui: AskTui, theme: AskT
   };
 }
 
-export function registerAsk(pi: { registerTool(tool: AskTool): void; events?: AskEvents },
+export function registerAsk(pi: { registerTool(tool: AskTool): void; events: AskEvents },
   onAnswer?: (d: { question: string; options: string[]; answer: string }) => Promise<void>,
-  check?: (d: { toolCallId: string; question: string; options: string[]; file?: string }) => Promise<{ chosen: string; reason: string } | undefined> | undefined): void {
+  check?: (d: { toolCallId: string; question: string; options: string[]; file?: string }) => Promise<AskVerdict | undefined> | undefined, probe?: AskProbe): void {
   let explained = false;
+  let repeat: { session: AbortSignal; options: string[] } | undefined;
   pi.registerTool({
-    name: 'mypi_ask',
+    name: ASK_TOOL,
     label: 'mypi ask',
-    description: 'Ask the engineer one question and wait for the answer. options: 2–4 short labels, the recommended one first; the tool marks it «(рекомендую)» and adds «Не понимаю вопрос — поясни» and «Своё слово» for a typed answer. Write question as short paragraphs separated by a blank line: the facts first, then one line of reasoning per option; the engineer may read it on a phone-sized screen. Returns {"answer","custom"}; {"answer":null,"explain":true} when the engineer does not understand the question — not an answer and not a cancel: record nothing and call mypi_ask again for the same decision with the same options, the question rewritten in plain words: the context, each term explained, what each option leads to for the engineer, and the recommendation; {"answer":null,"cancelled":true} when the engineer cancels — then stop; record no answer to it. Only when the project turns the question check on (questionCheckThreshold below 1 in flow.json), a noise question may return without asking: {answer, custom:false, decidedBy:"question-check", reason} — proceed with that answer and list it as «решено без вас» or «принято без вас» (docs/PIPELINE.md); the re-ask after explain is always shown.',
+    description: probe !== undefined
+      ? 'Ask the engineer one question with 2–4 options, the recommendation first. Use multiSelect only for compatible choices and requireHuman:true for approvals. Only an explicit, eligible single-option answer from the engineer (custom:false, no multiSelect or decidedBy) can approve; text, notes, sets and automatic decisions cannot. On {answer:null,explain:true}, ask again with the same options and explain the context, terms, consequences and recommendation in plain words. With four choices or a set the exact explanation phrase goes in the custom input alone; with two or three single choices it is a list item. Stop on cancellation or error; do not record either or try another channel. A question-check answer is an automatic recommendation with a reason, not an engineer decision.'
+      : 'Ask the engineer one question and wait for the answer. options: 2–4 short labels, the recommended one first; the tool marks it «(рекомендую)» and adds «Не понимаю вопрос — поясни» and «Своё слово» for a typed answer. Write question as short paragraphs separated by a blank line: the facts first, then one line of reasoning per option; the engineer may read it on a phone-sized screen. Returns {"answer","custom"}; {"answer":null,"explain":true} when the engineer does not understand the question — not an answer and not a cancel: record nothing and call mypi_ask again for the same decision with the same options, the question rewritten in plain words: the context, each term explained, what each option leads to for the engineer, and the recommendation; {"answer":null,"cancelled":true} when the engineer cancels — then stop; record no answer to it. Only when the project turns the question check on (questionCheckThreshold below 1 in flow.json), a noise question may return without asking: {answer, custom:false, decidedBy:"question-check", reason} — proceed with that answer and list it as «решено без вас» or «принято без вас» (docs/PIPELINE.md); the re-ask after explain is always shown.',
     parameters: {
       type: 'object',
       properties: {
@@ -200,7 +194,47 @@ export function registerAsk(pi: { registerTool(tool: AskTool): void; events?: As
       additionalProperties: false,
     },
     executionMode: 'sequential',
-    async execute(toolCallId, params, signal, _onUpdate, ctx) {
+    ...(probe === undefined ? {} : { prepareLoadout: ({ declared }: Parameters<NonNullable<AskTool['prepareLoadout']>>[0]) =>
+      declared.some(tool => tool.name === RPIV_TOOL) ? { hiddenDeclarations: [RPIV_TOOL] } : undefined }),
+    async execute(toolCallId, params, signal, onUpdate, ctx) {
+      if (probe !== undefined) {
+        if (!ctx.hasUI) return askError('no-ui');
+        if (probe.conflict()) return askError('rpiv-conflict', RPIV_CONFLICT);
+        if (probe.tool instanceof Error) return askError('rpiv-unavailable', probe.tool.message);
+        const cancelled = { ...result({ answer: null, cancelled: true }), terminate: true };
+        const bound = probe.bind(ctx);
+        if (signal?.aborted) return cancelled;
+        if (bound === undefined) return askError('session-unavailable', 'mypi_ask needs a registered, current Pi session.');
+        const active = signal === undefined ? bound.signal : AbortSignal.any([signal, bound.signal]);
+        const current = () => !active.aborted && bound.isCurrent();
+        const call = `${ASK_TOOL}:${toolCallId}`;
+        const skip = repeat?.session === bound.signal && repeat.options.length === params.options.length
+          && repeat.options.every((option, i) => option === params.options[i]);
+        repeat = undefined;
+        try {
+          if (!current()) return cancelled;
+          const question = prepareRpiv(params);
+          if (!skip && !question.multiSelect && params.requireHuman !== true) {
+            const taken = await bound.check(call, params, ctx.sessionManager?.getSessionFile(), active).catch(() => undefined);
+            if (!current()) return cancelled;
+            if (taken !== undefined && taken.chosen === params.options[0] && taken.reason.trim()) {
+              return result({ answer: taken.chosen, custom: false, decidedBy: 'question-check', reason: taken.reason });
+            }
+          }
+          const details = await askRpiv(probe.tool, toolCallId, question, params.options, active, onUpdate, ctx, current, pi.events);
+          if (!current() || 'cancelled' in details) return cancelled;
+          if ('explain' in details) {
+            repeat = { session: bound.signal, options: [...params.options] };
+            return result(details);
+          }
+          try { await bound.onAnswer(call, params, details, active); } catch {
+            return current() ? askError('journal-failed', 'The decision was not confirmed in the journal. Check the journal before proceeding; do not retry the write blindly.') : cancelled;
+          }
+          return current() ? result(details) : cancelled;
+        } catch (error) {
+          return current() ? askError('dialog-failed', error instanceof Error ? error.message : String(error)) : cancelled;
+        }
+      }
       const skip = explained;
       explained = false;
       if (!ctx.hasUI) return { content: [{ type: 'text', text: 'Error: mypi_ask needs the interactive Pi UI; nothing was asked.' }],

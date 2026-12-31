@@ -471,6 +471,34 @@ test('real CLI journal add --kind writes a typed record and journal read --type 
   const entries = JSON.parse(read.stdout) as { event_type: string; text: string; data: unknown }[];
   assert.deepEqual(entries.map(e => [e.event_type, e.text, e.data]),
     [['milestone', 'milestone: PR открыт — https://example.test/pr/1', { what: 'PR открыт', link: 'https://example.test/pr/1' }]]);
+  const decision = { by: 'engineer', question: 'Which?\n\nWhy?', options: ['A', 'B'], session: 's1', call: 'mypi_ask:call-1', reason: 'token=outer-synthetic' };
+  const chosenParts = { multiSelect: true, selected: ['B'], answer: '  line one\n\n| " \\ line two  ', custom: true,
+    notes: 'token=synthetic-secret" \\ first\nsecond' };
+  const writeDecision = (data: unknown, scope = 'task:MP-1') => setup(['journal', 'add', '--kind', 'decision', '--data', JSON.stringify(data), '-s', scope]);
+  const decisions = (scope: string) => setup(['journal', 'read', '--type', 'decision', '-s', scope]) as Promise<{ data: Record<string, unknown>; text: string }[]>;
+  assert.match((await writeDecision({ ...decision, chosenParts }) as { saved: string }).saved, /^\d+$/);
+  await assert.rejects(writeDecision({ ...decision, chosen: 'B' }), /already recorded/i);
+  await assert.rejects(writeDecision({ ...decision, chosenParts }, 'project:MP'), /already recorded/i);
+  assert.deepEqual(await decisions('global'), []);
+  const literal = JSON.stringify({ answer: 'Looks structured', custom: true, notes: 'but is not' });
+  await writeDecision({ ...decision, session: 's2', chosen: literal });
+  await writeDecision({ by: 'engineer', question: 'Old?', options: ['A', 'B'], chosen: 'B' });
+  for (const malformed of [
+    { ...decision, chosenParts, chosen: 'A' }, { ...decision, chosenParts: { ...chosenParts, selected: [] } },
+    { ...decision, chosenParts: { ...chosenParts, unexpected: true } }, { ...decision, chosenParts: { ...chosenParts, notes: { text: 'x' } } },
+    { ...decision, chosenParts: { ...chosenParts, custom: false } }, { ...decision, chosenParts, by: 'lead' },
+    { ...decision, chosenParts, call: 'not-mypi' }, { ...decision, chosenParts, session: undefined },
+  ]) await assert.rejects(writeDecision({ ...malformed, call: malformed.call === decision.call ? 'mypi_ask:malformed' : malformed.call }), /invalid/i);
+  const stored = await decisions('task:MP-1');
+  assert.equal(stored.length, 3);
+  const compound = stored.find(e => e.data['session'] === 's1')!;
+  const safeParts = { ...chosenParts, notes: 'token=[redacted]" \\ first\nsecond' };
+  assert.deepEqual(JSON.parse(compound.data['chosen'] as string), safeParts);
+  assert.deepEqual(compound.data, { ...decision, reason: 'token=[redacted]', chosen: JSON.stringify(safeParts) });
+  assert.equal(compound.text, `decision (engineer): ${decision.question}\noptions: A | B\nchosen: ${JSON.stringify(safeParts)}\nreason: token=[redacted]`);
+  assert.doesNotMatch(JSON.stringify(stored), /synthetic-secret|outer-synthetic/);
+  assert.equal(stored.find(e => e.data['session'] === 's2')?.data['chosen'], literal);
+  assert.equal(stored.find(e => e.data['session'] === undefined)?.data['chosen'], 'B');
   for (const args of [['--kind', 'milestone', '--data', '[1]'], ['--kind', 'bogus', '--data', '{}'], ['text', '--kind', 'milestone', '--data', '{"what":"x"}']]) {
     const refused = run(['journal', 'add', ...args, '-s', 'task:MP-1']);
     assert.equal(refused.status, 1, args.join(' '));
