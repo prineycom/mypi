@@ -1,7 +1,7 @@
 import { askRpiv, prepareRpiv } from './rpiv.js';
 import type { AskAnswer, AskContext, AskEvents, AskParams, RpivTool } from './rpiv.js';
 
-type AskError = 'no-ui' | 'rpiv-unavailable' | 'rpiv-conflict' | 'session-unavailable' | 'question-active' | 'dialog-failed' | 'journal-failed';
+type AskError = 'no-ui' | 'rpiv-unavailable' | 'rpiv-conflict' | 'invalid-call-id' | 'session-unavailable' | 'question-active' | 'dialog-failed' | 'journal-failed';
 export type AskDetails = AskAnswer | { answer: null; cancelled: true } | { answer: null; error: AskError; message?: string } | { answer: null; explain: true }
   | { answer: string; custom: false; decidedBy: 'question-check'; reason: string };
 
@@ -68,8 +68,9 @@ export function registerAsk(pi: { registerTool(tool: AskTool): void; events: Ask
       if (binding.conflict()) return askError('rpiv-conflict', RPIV_CONFLICT);
       if (binding.tool instanceof Error) return askError('rpiv-unavailable', binding.tool.message);
       const cancelled = result({ answer: null, cancelled: true });
-      const bound = binding.bind(ctx);
       if (signal?.aborted) return cancelled;
+      if (typeof toolCallId !== 'string' || !toolCallId.trim()) return askError('invalid-call-id', 'mypi_ask needs a non-blank tool call ID.');
+      const bound = binding.bind(ctx);
       if (bound === undefined) return askError('session-unavailable', 'mypi_ask needs a registered, current Pi session.');
       if (activeCall !== undefined) return askError('question-active', 'A mypi question is already in progress.');
       const active = signal === undefined ? bound.signal : AbortSignal.any([signal, bound.signal]);

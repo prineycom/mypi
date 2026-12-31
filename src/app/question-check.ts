@@ -76,14 +76,15 @@ export async function askCheck(runner: SessionRunner, backend: Lookup, root: str
   deps: AskCheckDeps): Promise<unknown> {
   const asked = c.hook === undefined ? { ask: true } : '';
   const call = c.call;
-  const markedPi = c.hook === undefined && c.agent === 'pi' && call !== undefined && call.startsWith('mypi_ask:');
+  const markedPi = c.hook === undefined && c.agent !== 'claude' && call !== undefined && call.startsWith('mypi_ask:');
   const unconfirmed = { ask: true, error: 'journal-failed' };
   let writing = false;
   try {
     const agent = c.hook === undefined ? c.agent : 'claude';
     const nativeId = c.hook === undefined ? c.nativeId : c.hook.nativeId;
+    if (markedPi && (agent !== 'pi' || nativeId === undefined || !nativeId.trim() || !call.slice('mypi_ask:'.length).trim()
+      || redact(nativeId) !== nativeId || redact(call) !== call)) return unconfirmed;
     if (agent === undefined || nativeId === undefined) return asked;
-    if (markedPi && (redact(nativeId) !== nativeId || redact(call) !== call)) return unconfirmed;
     const questions = c.hook === undefined
       ? c.question === undefined || c.options === undefined ? [] : [{ question: c.question, options: c.options, call }]
       : c.hook.questions.map((q, index) => ({ ...q, call: c.hook!.call + '#' + index }));

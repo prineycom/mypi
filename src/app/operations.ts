@@ -102,10 +102,12 @@ const operations = {
     const scope = resolveScope(i.scope, app.projects);
     const { chosenParts, ...outer } = i.data;
     const { by, session, call } = outer;
-    const marked = i.kind === 'decision' && by === 'engineer' && typeof session === 'string' && session.trim() !== ''
-      && typeof call === 'string' && /^mypi_ask:.+$/s.test(call);
-    if (marked && (redact(session) !== session || redact(call) !== call)) {
-      throw new InputError('The mypi_ask decision identity cannot be recorded');
+    const marked = i.kind === 'decision' && by === 'engineer' && typeof call === 'string' && call.startsWith('mypi_ask:');
+    if (marked) {
+      if (!call.slice('mypi_ask:'.length).trim() || typeof session !== 'string' || !session.trim()) {
+        throw new InputError('Invalid mypi_ask decision identity');
+      }
+      if (redact(session) !== session || redact(call) !== call) throw new InputError('The mypi_ask decision identity cannot be recorded');
     }
     let entry;
     if ('chosenParts' in i.data) {

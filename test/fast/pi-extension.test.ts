@@ -375,7 +375,7 @@ async function installedAsk(failure?: Error) {
   const original = pi.state.result;
   pi.state.result = (cmd, args) => args[1] === 'ask' ? state.check : args[1] === 'journal' ? state.write : original(cmd, args);
   await pi.start('startup');
-  const ask = (id: string, params: Partial<AskParams> = {}, signal?: AbortSignal, hasUI = true) => pi.tools.get('mypi_ask').execute(id,
+  const ask = (id: string | undefined, params: Partial<AskParams> = {}, signal?: AbortSignal, hasUI = true) => pi.tools.get('mypi_ask').execute(id,
     { question: 'Q?\n\nDetails.', options: ['A', 'B'], ...params }, signal, undefined, { ...pi.ctx, mode: 'tui', hasUI, ui: {
       custom: (factory: any) => new Promise(resolve => {
         if (state.dialogError) throw state.dialogError;
@@ -508,7 +508,7 @@ test('mypi_ask: the CLI parses a leading-hyphen question without changing its te
 });
 
 test('mypi_ask: a confirmed re-ask consumes the explanation bypass in the same session', async () => {
-  const { ask, asked, reply, checks, records, state, ok } = await installedAsk();
+  const { pi, ask, asked, mounts, reply, checks, records, state, ok } = await installedAsk();
   const original = ask('explain');
   await settled();
   reply('option', explanation);
@@ -517,13 +517,25 @@ test('mypi_ask: a confirmed re-ask consumes the explanation bypass in the same s
   assert.deepEqual(records(), []);
 
   state.check = ok({ ask: false, chosen: 'A', reason: 'noise' });
-  const simplified = ask('simplified', { question: 'Simpler?' });
+  const effects = () => [checks().length, asked.length, mounts.length, pi.emits.length, records().length];
+  const before = effects();
+  for (const id of [undefined, '', ' \t\n ']) {
+    const pending = ask(id, { question: 'Not a valid re-ask' });
+    await settled();
+    if (mounts.length > before[2]!) reply('option', 'B');
+    const rejected = await pending;
+    assert.deepEqual({ error: rejected.isError, answer: rejected.details.answer, effects: effects() },
+      { error: true, answer: null, effects: before }, `invalid tool call ID: ${JSON.stringify(id)}`);
+  }
+  const id = '  simplified/1  ';
+  const simplified = ask(id, { question: 'Simpler?' });
   await settled();
-  assert.equal(asked.at(-1)?.call, 'simplified');
+  assert.equal(asked.at(-1)?.call, id);
   reply('option', 'B');
   assert.deepEqual((await simplified).details, { answer: 'B', custom: false });
   assert.equal(checks().length, 1);
   assert.equal(records().length, 1);
+  assert.equal(JSON.parse((records()[0]![1] as string[])[6]!).call, 'mypi_ask:' + id);
 
   const ordinary = ask('ordinary');
   await settled();
@@ -531,7 +543,7 @@ test('mypi_ask: a confirmed re-ask consumes the explanation bypass in the same s
   const verdict = await ordinary;
   assert.equal(checks().length, 2);
   assert.deepEqual(verdict.details, { answer: 'A', custom: false, decidedBy: 'question-check', reason: 'noise' });
-  assert.deepEqual(asked.map(({ call }) => call), ['explain', 'simplified']);
+  assert.deepEqual(asked.map(({ call }) => call), ['explain', id]);
   assert.equal(records().length, 1);
 });
 
