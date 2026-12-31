@@ -8,8 +8,10 @@ import { fileURLToPath } from 'node:url';
 import { CODEMODE_GUIDELINE, install, isEscape } from '../../.pi/extensions/mypi-lib/install.js';
 import type { RunCli } from '../../.pi/extensions/mypi-lib/install.js';
 import { cellWidth, wrapQuestion } from '../../.pi/extensions/mypi-lib/ask.js';
+import type { AskComponent } from '../../.pi/extensions/mypi-lib/ask.js';
 import { runtimeDir } from '../../.pi/extensions/mypi-lib/runtime-dir.js';
-import { composeRpiv } from '../../.pi/extensions/mypi-lib/rpiv.js';
+import { composeRpiv, runRpiv } from '../../.pi/extensions/mypi-lib/rpiv.js';
+import type { RpivTool } from '../../.pi/extensions/mypi-lib/rpiv.js';
 import { childFrame, frame, parentFrame, peerFrame, startFrame } from '../../src/modules/events/public.js';
 import { pointerLine } from '../../src/shared/switch-pointer.js';
 
@@ -33,6 +35,7 @@ function stub() {
   const tools = new Map<string, any>();
   const toolRegistrations: string[] = [];
   const hookRegistrations: string[] = [];
+  const bus = new Map<string, (data: unknown) => void>();
   const busSubscriptions: string[] = [];
   const registration = () => ({ code: 0, killed: false, stdout: JSON.stringify({ key: state.key, registered: true }) + '\n', stderr: '' });
   const state = { id: 's1', key: 'global', idle: true, name: undefined as string | undefined, file: undefined as string | undefined, header: null as { parentSession?: string } | null, leaf: null as string | null,
@@ -45,7 +48,10 @@ function stub() {
     async exec(command: string, args: string[], options: unknown) { calls.push([command, args, options]); return state.result(command, args); },
     sendUserMessage(content: string, options?: unknown) { sent.push([content, options]); },
     registerTool(tool: any) { toolRegistrations.push(tool.name); tools.set(tool.name, tool); },
-    events: { emit(channel: string, data: unknown) { emits.push([channel, data]); }, on(channel: string) { busSubscriptions.push(channel); } },
+    events: {
+      emit(channel: string, data: unknown) { emits.push([channel, data]); bus.get(channel)?.(data); },
+      on(channel: string, handler: (data: unknown) => void) { busSubscriptions.push(channel); bus.set(channel, handler); },
+    },
   };
   const ctx = { hasUI: true, ui: { notify(message: string, level: string) { notes.push([message, level]); },
     setStatus(key: string, text: string | undefined) { statuses.push([key, text]); },
@@ -68,7 +74,7 @@ function stub() {
     return event.systemPromptOptions as { sections: Record<string, string>; toolGuidelines?: Record<string, string[]> };
   };
   return { api: api as never, handlers, commands, tools, ctx, servers, removed, calls, sent, notes, statuses, inputs, terminal, state, start, stop, turn,
-    options, registration, emits, toolRegistrations, hookRegistrations, busSubscriptions };
+    options, registration, emits, toolRegistrations, hookRegistrations, busSubscriptions, events: api.events };
 }
 
 test('RPIV: a single question tool after reload', async () => {
@@ -100,6 +106,104 @@ test('RPIV: a single question tool after reload', async () => {
   for (const definitions of [[], [definition, definition], [{ ...definition, exposure: 'direct' }], [{ ...definition, execute: undefined }]]) {
     await assert.rejects(composeRpiv((local: any) => definitions.forEach(tool => local.registerTool(tool))), /RPIV.*definition/i);
   }
+});
+
+const rpivQuestion = { question: 'Which?', header: 'Scope', multiSelect: false,
+  options: [{ label: 'A', description: 'Alpha' }, { label: 'B', description: 'Beta' }] };
+const rpivCancelled = { answers: [], cancelled: true };
+const rpivConfirmed = { answers: [{ questionIndex: 0, question: 'Which?', kind: 'option', answer: 'B' }], cancelled: false };
+const tui = { terminal: { rows: 24, columns: 80 }, requestRender() {} };
+const theme = { fg: (_color: string, text: string) => text, bold: (text: string) => text };
+const kb = { matches: (data: string, _id: string) => data === '\x1b' };
+
+async function rpivDialog() {
+  let done!: (details: unknown) => void;
+  const tool = await composeRpiv((local: any) => {
+    local.events.on('rpiv:ask-user:answer', () => done(rpivConfirmed));
+    const execute: RpivTool['execute'] = async (call, params, signal, update, ctx) => {
+      local.events.emit('herdr:blocked', { active: true });
+      local.events.emit('rpiv:ask-user:prompt', { toolCallId: call });
+      assert.equal(call, 'rpiv-call');
+      assert.deepEqual(params, { questions: [rpivQuestion] });
+      assert.ok(signal instanceof AbortSignal);
+      assert.equal(update, undefined);
+      const details = await ctx.ui.custom!<unknown>((_tui, _theme, keys, finish) => {
+        done = finish;
+        assert.equal(keys, kb);
+        return component;
+      }, { blocked: { kind: 'question', message: 'RPIV' } });
+      local.events.emit('herdr:blocked', { active: false });
+      return { details };
+    };
+    local.registerTool({ name: 'ask_user_question', exposure: 'model-only', execute });
+  });
+  let draft: string | undefined;
+  const component = { render: () => ['stock component'], invalidate() {}, handleInput(data: string) {
+    if (data === '\x1b') done(draft === undefined ? rpivCancelled : { answers: [{ kind: 'custom', answer: draft }], cancelled: true });
+    else draft = data;
+  } };
+  let mount!: () => AskComponent;
+  const finishes: unknown[] = [];
+  const pi = stub();
+  const controller = new AbortController();
+  const ctx: Parameters<RpivTool['execute']>[4] = { hasUI: true, mode: 'tui', ui: {
+    select: async () => assert.fail('unexpected select fallback'), input: async () => assert.fail('unexpected input fallback'),
+    custom: (factory, opts) => new Promise(resolve => {
+      assert.deepEqual(opts, { blocked: { kind: 'question', message: 'RPIV' } });
+      mount = () => factory(tui, theme, kb, value => { finishes.push(value); resolve(value); });
+    }),
+  } };
+  const run = () => runRpiv(tool, 'rpiv-call', rpivQuestion, controller.signal, undefined, ctx, () => true, pi.events);
+  return { run, controller, pi, finishes, component, mount: () => mount(), confirm: () => done(rpivConfirmed) };
+}
+
+test('RPIV: Escape in the list or with a draft gives no answer', async () => {
+  for (const draft of [undefined, '  draft\n  ']) {
+    const dialog = await rpivDialog();
+    const result = dialog.run();
+    assert.deepEqual(dialog.pi.emits, [pair[0]]);
+    const component = dialog.mount();
+    assert.equal(component, dialog.component);
+    if (draft !== undefined) component.handleInput!(draft);
+    component.handleInput!('\x1b');
+    assert.deepEqual(await result, rpivCancelled);
+    assert.equal(dialog.finishes.length, 1);
+    assert.deepEqual(dialog.pi.emits, pair);
+  }
+});
+
+test('RPIV: an answer event with the same ID cannot finish the dialog', async () => {
+  const dialog = await rpivDialog();
+  const result = dialog.run();
+  assert.deepEqual(dialog.pi.emits, [pair[0]]);
+  dialog.mount();
+  const foreign = { toolCallId: 'rpiv-call', answers: [{ questionIndex: 0, optionIndexes: [0] }] };
+  dialog.pi.events.emit('rpiv:ask-user:answer', foreign);
+  assert.deepEqual(dialog.finishes, []);
+  dialog.confirm();
+  assert.deepEqual(await result, rpivConfirmed);
+  dialog.pi.events.emit('rpiv:ask-user:answer', foreign);
+  assert.deepEqual(dialog.finishes, [rpivConfirmed]);
+  assert.deepEqual(dialog.pi.emits.filter(event => event[0] === 'herdr:blocked'), pair);
+});
+
+test('RPIV: abort and late done release Pi once, including a late mount', async () => {
+  for (const mounted of [true, false]) {
+    const dialog = await rpivDialog();
+    const result = dialog.run();
+    assert.deepEqual(dialog.pi.emits, [pair[0]]);
+    if (mounted) dialog.mount();
+    dialog.controller.abort();
+    await assert.rejects(result, { name: 'AbortError' });
+    if (mounted) dialog.confirm();
+    else assert.notEqual(dialog.mount(), dialog.component);
+    assert.deepEqual(dialog.finishes, [rpivCancelled]);
+    assert.deepEqual(dialog.pi.emits, pair);
+  }
+  const dialog = await rpivDialog();
+  dialog.controller.abort();
+  await assert.rejects(dialog.run(), { name: 'AbortError' });
+  assert.deepEqual(dialog.pi.emits, []);
 });
 
 test('pi extension registers mypi MCP with the session id and loads warmup into every turn', async () => {
