@@ -74,14 +74,14 @@ export function install(pi: ExtensionAPI, root: string, serve: ServeEvents, runt
   const server = join(root, 'dist/src/mcp/main.js');
   const cli = join(root, 'dist/src/cli/main.js');
   if (!existsSync(server) || !existsSync(cli)) throw new Error('mypi is not built. Run mise exec -- pnpm build in the engine checkout.');
-  const register = async (ctx: ExtensionContext, session: string, fork: boolean, socket?: string): Promise<string | undefined> => {
+  const register = async (ctx: ExtensionContext, session: string, fork: boolean, socket?: string): Promise<{ key: string; registered: boolean } | undefined> => {
     const name = ctx.sessionManager.getSessionName();
     try {
       const result = await pi.exec('node', [cli, 'session', 'register', '--agent', 'pi', '--pid', String(pid), '--native-id', session,
         ...(name ? ['--name', name] : []), ...(fork ? ['--fork'] : []), ...(socket === undefined ? [] : ['--socket', socket])],
         { cwd: root, timeout: 5000 });
       if (result.code !== 0 || result.killed) throw new Error(result.stderr.trim().slice(0, 500) || 'timeout or nonzero exit');
-      return (JSON.parse(result.stdout) as { key: string }).key;
+      return JSON.parse(result.stdout) as { key: string; registered: boolean };
     } catch (error) {
       if (ctx.hasUI) ctx.ui.notify(`mypi session registration failed: ${error instanceof Error ? error.message : String(error)}. This session is not in the mypi registry.`, 'warning');
       return undefined;
@@ -158,8 +158,10 @@ export function install(pi: ExtensionAPI, root: string, serve: ServeEvents, runt
     const fork = event.reason === 'startup' && Boolean(ctx.sessionManager.getHeader()?.parentSession);
     const registration = await register(ctx, session, fork);
     if (lifetime.signal.aborted || ctx.sessionManager.getSessionId() !== session) return;
-    key = registration;
-    if (key !== undefined) askSession = { id: session, key, signal: lifetime.signal };
+    key = typeof registration?.key === 'string' ? registration.key : undefined;
+    if (registration?.registered === true && key !== undefined && /^(?:[A-Z]+(?:-[1-9][0-9]*)?|[a-z0-9]+(?:[._-][a-z0-9]+)*)$/.test(key)) {
+      askSession = { id: session, key, signal: lifetime.signal };
+    }
     if (loaded !== session) {
       context = '';
       let text: string;
@@ -186,7 +188,7 @@ export function install(pi: ExtensionAPI, root: string, serve: ServeEvents, runt
       const { dev, ino } = statSync(path);
       socket.dev = dev;
       socket.ino = ino;
-      if (await register(ctx, session, fork, path) !== undefined) {
+      if ((await register(ctx, session, fork, path))?.key !== undefined) {
         subscription?.abort();
         const ctl = subscription = new AbortController();
         void runCli([cli, 'session', 'subscribe', '--pid', String(pid)], { cwd: root, signal: ctl.signal, onLine: () => undefined }).catch(() => undefined);

@@ -500,6 +500,25 @@ test('mypi_ask: exact confirmed answer, approval provenance and one scoped journ
   assert.deepEqual(pi.emits, [...pair, ...pair, ...pair]);
 });
 
+test('mypi_ask: an unregistered hand fork gets warmup but cannot ask or record a decision', async () => {
+  const { pi, ask, asked, reply, checks, records, ok } = await installedAsk();
+  pi.state.id = 'fork';
+  pi.state.header = { parentSession: '/parent.jsonl' };
+  const original = pi.state.result;
+  pi.state.result = (cmd, args) => args[2] === 'register' ? ok({ key: 'global', registered: false })
+    : args[1] === 'warmup' ? { code: 0, stdout: '# mypi warmup: global\n', stderr: '' } : original(cmd, args);
+  await pi.start('startup');
+  assert.deepEqual(pi.calls.slice(-2), [reg('fork', '--fork'), warm('global')]);
+  assert.equal((await pi.turn()).mypi_context, '# mypi warmup: global\n');
+  const pending = ask('unregistered');
+  await settled();
+  if (asked.length > 0) reply('option', 'B');
+  const result = await pending;
+  assert.equal(result.details.error, 'session-unavailable');
+  assert.equal(result.isError, true);
+  assert.deepEqual([...asked, ...checks(), ...records(), ...pi.emits], []);
+});
+
 test('mypi_ask: session change closes a question and refuses its late answer', async () => {
   const { pi, ask, asked, reply, records, mounts } = await installedAsk();
   const stale = ask('stale');
